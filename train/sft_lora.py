@@ -17,6 +17,7 @@ from PIL import Image
 from harness import data
 from strategies.adaptive_zoom import _downscale
 from strategies.baseline import SYSTEM_PROMPT
+from train import augment, data_builder
 
 
 def build_sft_messages(image: Image.Image, instruction: str, target_json: str) -> tuple[list[dict], list[dict]]:
@@ -39,12 +40,15 @@ def train_sft(
     out_dir: Path,
     *,
     model_id: str = "Hcompany/Holo-3.1-0.8B",
-    epochs: int = 1,
+    mode: str = "full",
+    epochs: int = 2,
     lr: float = 2e-5,
+    vit_lr: float = 5e-6,
     grad_accum: int = 8,
     lora_r: int = 32,
     lora_alpha: int = 64,
     max_image_edge: int = 1920,
+    use_augment: bool = True,
     save_every: int = 100,
     merge_and_save: bool = True,
     seed: int = 42,
@@ -70,18 +74,34 @@ def train_sft(
     )
     base_model.gradient_checkpointing_enable()
 
-    lora_cfg = LoraConfig(
-        r=lora_r,
-        lora_alpha=lora_alpha,
-        lora_dropout=0.05,
-        bias="none",
-        task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
-    )
-    model = get_peft_model(base_model, lora_cfg)
-    model.print_trainable_parameters()
+    if mode == "full":
+        # Unfreeze all 800M parameters with differential LR (lower on vision encoder ViT).
+        model = base_model
+        vit_params, llm_params = [], []
+        for name, p in model.named_parameters():
+            p.requires_grad = True
+            if "visual" in name or "vision" in name:
+                vit_params.append(p)
+            else:
+                llm_params.append(p)
+        optimizer = torch.optim.AdamW(
+            [{"params": vit_params, "lr": vit_lr}, {"params": llm_params, "lr": lr}],
+            weight_decay=0.01,
+        )
+        print(f"[sft] Full-FT mode: vit_tensors={len(vit_params)} (lr={vit_lr}), llm_tensors={len(llm_params)} (lr={lr})", flush=True)
+    else:
+        lora_cfg = LoraConfig(
+            r=lora_r,
+            lora_alpha=lora_alpha,
+            lora_dropout=0.05,
+            bias="none",
+            task_type="CAUSAL_LM",
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        )
+        model = get_peft_model(base_model, lora_cfg)
+        model.print_trainable_parameters()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = max(1, (len(rows) * epochs) // grad_accum)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -95,9 +115,15 @@ def train_sft(
         rng.shuffle(rows)
         for idx, row in enumerate(rows):
             with Image.open(row["image_path"]) as im:
-                image = _downscale(im.convert("RGB"), max_image_edge)
+                orig = im.convert("RGB")
+            bbox = list(row["bbox"])
+            if use_augment:
+                orig, bbox = augment.augment_sample(orig, bbox, rng)
+            orig_w, orig_h = orig.size
+            image = _downscale(orig, max_image_edge)
+            target_json = data_builder.format_holo_target(bbox, [orig_w, orig_h])
 
-            prompt_msgs, full_msgs = build_sft_messages(image, row["instruction"], row["target_json"])
+            prompt_msgs, full_msgs = build_sft_messages(image, row["instruction"], target_json)
             try:
                 p_in = processor.apply_chat_template(
                     prompt_msgs, enable_thinking=False, tokenize=True,
@@ -160,19 +186,19 @@ def train_sft(
                     model.save_pretrained(ckpt)
                     processor.save_pretrained(ckpt)
 
-    adapter_dir = out_dir / "adapter_final"
-    model.save_pretrained(adapter_dir)
-    processor.save_pretrained(adapter_dir)
-    print(f"[sft] Saved final LoRA adapter -> {adapter_dir}", flush=True)
+    final_dir = out_dir / ("merged_model" if mode == "full" else "adapter_final")
+    model.save_pretrained(final_dir)
+    processor.save_pretrained(final_dir)
+    print(f"[sft] Saved final checkpoint ({mode}) -> {final_dir}", flush=True)
 
-    if merge_and_save:
+    if mode != "full" and merge_and_save:
         merged_dir = out_dir / "merged_model"
         merged = model.merge_and_unload()
         merged.save_pretrained(merged_dir)
         processor.save_pretrained(merged_dir)
         print(f"[sft] Saved merged standalone model -> {merged_dir}", flush=True)
         return merged_dir
-    return adapter_dir
+    return final_dir
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,12 +206,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--train-jsonl", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--model", default="Hcompany/Holo-3.1-0.8B")
-    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--mode", choices=["full", "lora"], default="full")
+    parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--lr", type=float, default=2e-5)
+    parser.add_argument("--vit-lr", type=float, default=5e-6)
     parser.add_argument("--grad-accum", type=int, default=8)
     parser.add_argument("--lora-r", type=int, default=32)
     parser.add_argument("--lora-alpha", type=int, default=64)
     parser.add_argument("--max-image-edge", type=int, default=1920)
+    parser.add_argument("--no-augment", action="store_true")
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--no-merge", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -195,12 +224,15 @@ def main(argv: list[str] | None = None) -> int:
         train_jsonl=args.train_jsonl,
         out_dir=args.out_dir,
         model_id=args.model,
+        mode=args.mode,
         epochs=args.epochs,
         lr=args.lr,
+        vit_lr=args.vit_lr,
         grad_accum=args.grad_accum,
         lora_r=args.lora_r,
         lora_alpha=args.lora_alpha,
         max_image_edge=args.max_image_edge,
+        use_augment=not args.no_augment,
         save_every=args.save_every,
         merge_and_save=not args.no_merge,
         seed=args.seed,

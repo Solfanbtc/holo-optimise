@@ -35,6 +35,12 @@ def parse_coordinates(text: str, img_width: int, img_height: int) -> tuple[float
     if not text:
         return None, None
 
+    # 0. Native Holo-3.1 XML tool call: <parameter=x>420</parameter><parameter=y>180</parameter>
+    mx = re.search(r"<parameter\s*=\s*x\s*>\s*(-?\d+(?:\.\d+)?)\s*</parameter>", text, re.IGNORECASE)
+    my = re.search(r"<parameter\s*=\s*y\s*>\s*(-?\d+(?:\.\d+)?)\s*</parameter>", text, re.IGNORECASE)
+    if mx and my:
+        return _to_pixels(float(mx.group(1)), float(my.group(1)), img_width, img_height)
+
     # 1. Try JSON snippets (including inside <tool_call>...</tool_call> or markdown fences).
     for match in re.finditer(r"\{[^{}]*\}", text):
         try:
@@ -169,6 +175,8 @@ class TransformersHoloModel(HoloModel):
         max_new_tokens: int = 128,
         temperature: float = 0.0,
         return_confidence: bool = False,
+        tools: list[dict[str, Any]] | None = None,
+        stop_strings: list[str] | None = None,
         **kwargs: Any,
     ) -> ModelOutput:
         images = image if isinstance(image, list) else [image]
@@ -185,6 +193,8 @@ class TransformersHoloModel(HoloModel):
             "return_dict": True,
             "return_tensors": "pt",
         }
+        if tools:
+            template_kwargs["tools"] = tools
         try:
             inputs = self.processor.apply_chat_template(
                 messages, enable_thinking=False, **template_kwargs
@@ -194,10 +204,11 @@ class TransformersHoloModel(HoloModel):
         inputs = {k: v.to(self.device) if hasattr(v, "to") else v for k, v in inputs.items()}
         input_tokens = int(inputs["input_ids"].shape[-1])
 
+        effective_stops = stop_strings if stop_strings is not None else (["</tool_call>"] if tools else ["}"])
         gen_kwargs: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
             "do_sample": temperature > 0.0,
-            "stop_strings": ["}"],
+            "stop_strings": effective_stops,
             "tokenizer": self.processor.tokenizer,
         }
         if return_confidence:

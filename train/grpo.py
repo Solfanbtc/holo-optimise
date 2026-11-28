@@ -20,17 +20,36 @@ from strategies.adaptive_zoom import _downscale
 from strategies.baseline import SYSTEM_PROMPT
 
 
+def difficulty_weight(bbox: list[int], img_size: list[int]) -> float:
+    """GUI-G1 difficulty-aware scaling: 2.0x weight on tiny targets (<0.1% area)."""
+    area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / max(img_size[0] * img_size[1], 1)
+    if area_ratio < 0.001:
+        return 2.0
+    if area_ratio < 0.005:
+        return 1.4
+    return 1.0
+
+
 def grpo_reward(
     text: str,
     bbox: list[int],
     img_size: list[int],
     format_bonus: float = 0.1,
+    center_bonus: float = 0.15,
 ) -> float:
-    """Composite reward: continuous click reward in [0, 1] + valid JSON format bonus."""
+    """Composite reward: click_reward + inner-center bonus + valid JSON format bonus."""
     x, y = models.parse_coordinates(text, img_size[0], img_size[1])
     if x is None or y is None:
         return 0.0
     r_click = metrics.click_reward(x, y, bbox, img_size)
+    # Extra bonus for clicking inside the inner 50% of the bbox (keeps clicks away from fragile edges).
+    if metrics.point_in_bbox(x, y, bbox):
+        bw = max(bbox[2] - bbox[0], 1)
+        bh = max(bbox[3] - bbox[1], 1)
+        cx = (bbox[0] + bbox[2]) / 2.0
+        cy = (bbox[1] + bbox[3]) / 2.0
+        if abs(x - cx) <= 0.25 * bw and abs(y - cy) <= 0.25 * bh:
+            r_click += center_bonus
     valid_json = False
     try:
         obj = json.loads(text.strip())
@@ -185,7 +204,8 @@ def train_grpo(
                     ref_lp = F.log_softmax(ref_logits.float(), dim=-1).gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
 
             kl = (torch.exp(ref_lp - tok_lp) - (ref_lp - tok_lp) - 1.0).mean()
-            pg_loss = -(advs[i] * tok_lp.mean()) + kl_beta * kl
+            w_diff = difficulty_weight(row["bbox"], row["img_size"])
+            pg_loss = w_diff * (-(advs[i] * tok_lp.mean()) + kl_beta * kl)
             (pg_loss / group_size).backward()
             total_loss += float(pg_loss.item()) / group_size
 
