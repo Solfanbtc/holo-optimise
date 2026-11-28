@@ -196,6 +196,8 @@ class TransformersHoloModel(HoloModel):
         gen_kwargs: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
             "do_sample": temperature > 0.0,
+            "stop_strings": ["}"],
+            "tokenizer": self.processor.tokenizer,
         }
         if temperature > 0.0:
             gen_kwargs["temperature"] = temperature
