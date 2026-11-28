@@ -1,0 +1,16 @@
+{
+  "holo-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 .agents/hooks/guard_hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
