@@ -17,6 +17,7 @@ class ModelOutput:
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float = 0.0
+    mean_logprob: float | None = None
 
 
 def _to_pixels(x_raw: float, y_raw: float, img_width: int, img_height: int, normalized_scale: float = 1000.0) -> tuple[float, float]:
@@ -100,11 +101,12 @@ class DummyHoloModel(HoloModel):
 
     def generate(
         self,
-        image: Image.Image,
+        image: Image.Image | list[Image.Image],
         user_prompt: str,
         system_prompt: str = "",
         max_new_tokens: int = 128,
         temperature: float = 0.0,
+        return_confidence: bool = False,
         **kwargs: Any,
     ) -> ModelOutput:
         return ModelOutput(
@@ -112,6 +114,7 @@ class DummyHoloModel(HoloModel):
             input_tokens=256,
             output_tokens=10,
             latency_ms=self.latency_ms,
+            mean_logprob=-0.05 if return_confidence else None,
         )
 
 
@@ -160,23 +163,21 @@ class TransformersHoloModel(HoloModel):
 
     def generate(
         self,
-        image: Image.Image,
+        image: Image.Image | list[Image.Image],
         user_prompt: str,
         system_prompt: str = "",
         max_new_tokens: int = 128,
         temperature: float = 0.0,
+        return_confidence: bool = False,
         **kwargs: Any,
     ) -> ModelOutput:
+        images = image if isinstance(image, list) else [image]
         messages: list[dict[str, Any]] = []
         if system_prompt:
             messages.append({"role": "system", "content": [{"type": "text", "text": system_prompt}]})
-        messages.append({
-            "role": "user",
-            "content": [
-                {"type": "image", "image": image},
-                {"type": "text", "text": user_prompt},
-            ],
-        })
+        user_content: list[dict[str, Any]] = [{"type": "image", "image": im} for im in images]
+        user_content.append({"type": "text", "text": user_prompt})
+        messages.append({"role": "user", "content": user_content})
 
         template_kwargs: dict[str, Any] = {
             "tokenize": True,
@@ -199,6 +200,9 @@ class TransformersHoloModel(HoloModel):
             "stop_strings": ["}"],
             "tokenizer": self.processor.tokenizer,
         }
+        if return_confidence:
+            gen_kwargs["output_scores"] = True
+            gen_kwargs["return_dict_in_generate"] = True
         if temperature > 0.0:
             gen_kwargs["temperature"] = temperature
         gen_kwargs.update(kwargs)
@@ -206,17 +210,33 @@ class TransformersHoloModel(HoloModel):
         self._sync()
         t0 = time.perf_counter()
         with self._torch.inference_mode():
-            output_ids = self.model.generate(**inputs, **gen_kwargs)
+            raw_out = self.model.generate(**inputs, **gen_kwargs)
         self._sync()
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
-        generated = output_ids[0, input_tokens:]
+        mean_logprob: float | None = None
+        if return_confidence and hasattr(raw_out, "sequences"):
+            output_ids = raw_out.sequences
+            generated = output_ids[0, input_tokens:]
+            scores = raw_out.scores or ()
+            if scores and generated.numel() > 0:
+                lps = []
+                for step_logits, tok_id in zip(scores, generated):
+                    log_probs = self._torch.log_softmax(step_logits[0].float(), dim=-1)
+                    lps.append(float(log_probs[int(tok_id)].item()))
+                if lps:
+                    mean_logprob = sum(lps) / len(lps)
+        else:
+            output_ids = raw_out
+            generated = output_ids[0, input_tokens:]
+
         text = self.processor.decode(generated, skip_special_tokens=True).strip()
         return ModelOutput(
             text=text,
             input_tokens=input_tokens,
             output_tokens=int(generated.shape[-1]),
             latency_ms=latency_ms,
+            mean_logprob=mean_logprob,
         )
 
 
