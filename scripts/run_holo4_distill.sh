@@ -32,15 +32,19 @@ else
   echo "[cache] Reusing existing data/train/holo4_multios_4k/train.jsonl ($(wc -l < data/train/holo4_multios_4k/train.jsonl) samples)"
 fi
 
-echo "=== 2. TEACHER #1 (FASTEST & #1 SS-PRO 73.0%): inclusionAI/UI-Venus-2-9B (BF16) -> Holo-3.1-0.8B ==="
-python3 -m train.distill_online \
-  --student Hcompany/Holo-3.1-0.8B \
-  --teacher inclusionAI/UI-Venus-2-9B \
-  --mode lora --lora-r 64 --lora-alpha 128 \
-  --kl-mode js --alpha-hit 0.65 --temperature 1.5 \
-  --train-jsonl data/train/holo4_multios_4k/train.jsonl \
-  --out-dir "$VENUS_9B_DIR" \
-  --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 150
+echo "=== 2. TEACHER #1 (FASTEST & #1 SS-PRO 73.0%): inclusionAI/UI-Venus-2-9B (REUSE IF ALREADY SAVED) ==="
+if [ ! -f "$VENUS_9B_DIR/merged_model/config.json" ]; then
+  python3 -m train.distill_online \
+    --student Hcompany/Holo-3.1-0.8B \
+    --teacher inclusionAI/UI-Venus-2-9B \
+    --mode lora --lora-r 64 --lora-alpha 128 \
+    --kl-mode js --alpha-hit 0.65 --temperature 1.5 \
+    --train-jsonl data/train/holo4_multios_4k/train.jsonl \
+    --out-dir "$VENUS_9B_DIR" \
+    --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 150
+else
+  echo "[cache] Reusing completed $VENUS_9B_DIR/merged_model"
+fi
 
 M_VENUS="$VENUS_9B_DIR/merged_model"
 
