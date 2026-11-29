@@ -5,6 +5,7 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 pip install -q --upgrade transformers accelerate peft datasets pillow huggingface_hub hf_transfer flash-linear-attention
 
 cd /content/holo-optimise
+find /content/holo-optimise -name '._*' -delete 2>/dev/null || true
 export PYTHONPATH=/content/holo-optimise
 export HF_HUB_ENABLE_HF_TRANSFER=1
 

@@ -265,6 +265,8 @@ def build_manifest() -> dict[str, Any]:
     splits: dict[str, dict[str, Any]] = {}
     image_sets: dict[str, set[str]] = {}
     for p in sorted(SPLITS_DIR.rglob("*.jsonl")):
+        if p.name.startswith("."):
+            continue
         rel_key = p.relative_to(SPLITS_DIR).as_posix()
         rows = load_jsonl(p)
         shas = {r["image_sha256"] for r in rows}
