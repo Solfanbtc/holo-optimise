@@ -140,13 +140,19 @@ def train_online_distill(
     )
 
     if mode == "lora":
+        # Target ALL Qwen3.5 linear layers: standard attn + 75% Gated DeltaNet + MLP + Vision PatchMerger!
         lora_cfg = LoraConfig(
             r=lora_r,
             lora_alpha=lora_alpha,
             lora_dropout=0.05,
             bias="none",
             task_type="CAUSAL_LM",
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            target_modules=[
+                "q_proj", "k_proj", "v_proj", "o_proj",
+                "in_proj_qkv", "in_proj_z", "out_proj",
+                "gate_proj", "up_proj", "down_proj",
+                "linear_fc1", "linear_fc2",
+            ],
         )
         student = get_peft_model(base_student, lora_cfg)
         student.print_trainable_parameters()

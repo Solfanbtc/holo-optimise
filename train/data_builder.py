@@ -155,6 +155,7 @@ def build_showui_desktop(
     min_width: int = 1280,
     mine_model_id: str | None = None,
     os_atlas_linux: int = 0,
+    os_atlas_macos: int = 0,
 ) -> list[dict[str, Any]]:
     """Stream showlab/ShowUI-desktop, keep high-res small targets, and optionally mine hard misses."""
     from datasets import load_dataset
@@ -246,6 +247,16 @@ def build_showui_desktop(
                 forbidden=forbidden,
             )
         )
+    if os_atlas_macos > 0:
+        collected.extend(
+            load_os_atlas_desktop(
+                out_dir=out_dir,
+                domain="macos",
+                max_samples=os_atlas_macos,
+                max_area_ratio=max_area_ratio,
+                forbidden=forbidden,
+            )
+        )
 
     # Mix in 15% replay from dev_search (ScreenSpot-v2 mobile/web/desktop) to prevent forgetting.
     dev_search_path = REPO / "data" / "splits" / "dev_search.jsonl"
@@ -286,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-width", type=int, default=1280)
     parser.add_argument("--mine-model", default=None, help="optional model id to filter out already-correct easy examples")
     parser.add_argument("--os-atlas-linux", type=int, default=0, help="optional extra OS-Atlas Linux desktop samples")
+    parser.add_argument("--os-atlas-macos", type=int, default=0, help="optional extra OS-Atlas macOS desktop samples")
     args = parser.parse_args(argv)
     build_showui_desktop(
         out_dir=args.out_dir,
@@ -294,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         min_width=args.min_width,
         mine_model_id=args.mine_model,
         os_atlas_linux=args.os_atlas_linux,
+        os_atlas_macos=args.os_atlas_macos,
     )
     return 0
 

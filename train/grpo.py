@@ -151,7 +151,12 @@ def train_grpo(
         lora_dropout=0.0,
         bias="none",
         task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        target_modules=[
+            "q_proj", "k_proj", "v_proj", "o_proj",
+            "in_proj_qkv", "in_proj_z", "out_proj",
+            "gate_proj", "up_proj", "down_proj",
+            "linear_fc1", "linear_fc2",
+        ],
     )
     model = get_peft_model(base_model, lora_cfg)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
