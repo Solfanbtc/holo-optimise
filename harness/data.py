@@ -205,6 +205,61 @@ def prepare_screenspot_pro() -> list[dict[str, Any]]:
     return samples
 
 
+def prepare_osworld_g() -> list[dict[str, Any]]:
+    """Download MMInstruction/OSWorld-G into the hidden test split (Paul only)."""
+    import io
+
+    from datasets import load_dataset
+
+    out_dir = RAW_DIR / "osworld_g"
+    img_dir = out_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    ds = load_dataset("MMInstruction/OSWorld-G", split="test")
+    samples: list[dict[str, Any]] = []
+    for idx, item in enumerate(ds):
+        if item.get("box_type") != "bbox":
+            continue
+        im = item.get("image")
+        if not isinstance(im, Image.Image):
+            continue
+        im = im.convert("RGB")
+        w, h = im.size
+        coords = item.get("box_coordinates")
+        if not coords or len(coords) != 4:
+            continue
+        bbox = xywh_to_xyxy(list(coords), w, h)
+        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            continue
+
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        raw_bytes = buf.getvalue()
+        img_sha = hashlib.sha256(raw_bytes).hexdigest()
+        img_path = img_dir / f"{img_sha[:16]}.png"
+        if not img_path.exists():
+            img_path.write_bytes(raw_bytes)
+
+        gui_types = [str(g).lower() for g in (item.get("GUI_types") or [])]
+        ui_type = "icon" if any("icon" in g for g in gui_types) else "text"
+        samples.append({
+            "id": str(item.get("id", f"oswg_{idx:04d}")),
+            "source": "osworld_g",
+            "platform": "desktop",
+            "ui_type": ui_type,
+            "application": "ubuntu",
+            "instruction": str(item.get("instruction", "")).strip(),
+            "image_path": img_path.relative_to(REPO).as_posix(),
+            "img_size": [w, h],
+            "bbox": bbox,
+            "image_sha256": img_sha,
+        })
+
+    samples.sort(key=lambda r: r["id"])
+    write_jsonl(SPLITS_DIR / "test" / "osworld_g.jsonl", samples)
+    return samples
+
+
 def build_manifest() -> dict[str, Any]:
     """Compute SHA-256 and counts for all split JSONL files, checking zero image overlap."""
     splits: dict[str, dict[str, Any]] = {}
@@ -292,6 +347,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.prepare in {"test", "all"}:
         sp = prepare_screenspot_pro()
         print(f"Prepared ScreenSpot-Pro (test): {len(sp)}")
+        try:
+            oswg = prepare_osworld_g()
+            print(f"Prepared OSWorld-G (test): {len(oswg)}")
+        except ImportError:
+            print("Skipped OSWorld-G (install 'datasets' to prepare parquet test split)")
     if args.prepare:
         manifest = build_manifest()
         print(json.dumps(manifest, indent=2))

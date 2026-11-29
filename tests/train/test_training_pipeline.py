@@ -38,6 +38,8 @@ def test_format_holo_target_is_valid_json_in_1000_space():
     target = data_builder.format_holo_target([400, 200, 600, 400], [1000, 1000])
     obj = json.loads(target)
     assert obj == {"x": 500, "y": 300}
+    xml_target = data_builder.format_holo_target([400, 200, 600, 400], [1000, 1000], style="xml")
+    assert models.parse_coordinates(xml_target, 1000, 1000) == (500.0, 300.0)
 
 
 def test_anti_contamination_filter_removes_test_hashes():

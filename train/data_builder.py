@@ -33,13 +33,20 @@ def load_forbidden_hashes(test_dir: Path = TEST_SPLITS_DIR) -> set[str]:
     return hashes
 
 
-def format_holo_target(bbox: list[int], img_size: list[int]) -> str:
-    """Format bbox center as canonical Holo-3.1 [0, 1000] JSON target."""
+def format_holo_target(bbox: list[int], img_size: list[int], style: str = "json") -> str:
+    """Format bbox center as Holo-3.1 [0, 1000] JSON or native XML tool call."""
     w, h = img_size
     cx = (bbox[0] + bbox[2]) / 2.0
     cy = (bbox[1] + bbox[3]) / 2.0
     nx = max(0, min(1000, int(round((cx / max(w, 1)) * 1000.0))))
     ny = max(0, min(1000, int(round((cy / max(h, 1)) * 1000.0))))
+    if style == "xml":
+        return (
+            "<tool_call>\n<function=click>\n"
+            f"<parameter=x>\n{nx}\n</parameter>\n"
+            f"<parameter=y>\n{ny}\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
     return json.dumps({"x": nx, "y": ny}, separators=(",", ":"))
 
 
@@ -138,9 +145,34 @@ def build_showui_desktop(
         if len(collected) % 200 == 0:
             print(f"[data_builder] collected={len(collected)}/{max_samples} (easy_skipped={skipped_easy}, leak_skipped={skipped_leak})", flush=True)
 
+    # Mix in 15% replay from dev_search (ScreenSpot-v2 mobile/web/desktop) to prevent forgetting.
+    dev_search_path = REPO / "data" / "splits" / "dev_search.jsonl"
+    if dev_search_path.exists():
+        replay_rows = data.load_jsonl(dev_search_path)
+        n_replay = min(len(replay_rows), max(1, int(len(collected) * 0.15)))
+        for r in replay_rows[:n_replay]:
+            if r["image_sha256"] in forbidden:
+                continue
+            collected.append({
+                "id": f"replay_{r['id']}",
+                "source": "dev_search_replay",
+                "instruction": r["instruction"],
+                "image_path": str(REPO / r["image_path"]),
+                "img_size": r["img_size"],
+                "bbox": r["bbox"],
+                "area_ratio": round(
+                    ((r["bbox"][2] - r["bbox"][0]) * (r["bbox"][3] - r["bbox"][1]))
+                    / max(r["img_size"][0] * r["img_size"][1], 1),
+                    6,
+                ),
+                "target_json": format_holo_target(r["bbox"], r["img_size"], style="json"),
+                "image_sha256": r["image_sha256"],
+            })
+        print(f"[data_builder] Added {n_replay} dev_search replay samples (anti-forgetting)", flush=True)
+
     jsonl_path = out_dir / "train.jsonl"
     data.write_jsonl(jsonl_path, collected)
-    print(f"[data_builder] Done: {len(collected)} samples -> {jsonl_path} (easy_skipped={skipped_easy}, leak_skipped={skipped_leak})")
+    print(f"[data_builder] Done: {len(collected)} total samples -> {jsonl_path} (easy_skipped={skipped_easy}, leak_skipped={skipped_leak})")
     return collected
 
 
