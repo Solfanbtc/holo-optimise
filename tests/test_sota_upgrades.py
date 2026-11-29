@@ -116,3 +116,13 @@ def test_upscaled_zoom_strategy_maps_2x_crop_coordinates():
     assert pred.x is not None and pred.y is not None
     assert 980.0 <= pred.x <= 1020.0
     assert 480.0 <= pred.y <= 520.0
+
+
+def test_eval_fast_make_upscaled_crop_respects_bounds():
+    from harness.eval_fast import _make_upscaled_crop
+
+    im = Image.new("RGB", (3840, 2160), (20, 20, 25))
+    up, box, cw, ch = _make_upscaled_crop(im, 500, 300, crop_ratio=0.50, upscale_factor=2.0, max_upscaled_edge=3456)
+    assert box[0] == 0 and box[1] == 0
+    assert cw == 1920 and ch == 1080
+    assert max(up.size) <= 3456 and max(up.size) > 3000
