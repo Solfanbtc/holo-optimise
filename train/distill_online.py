@@ -130,25 +130,29 @@ def train_online_distill(
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
 
     processor = AutoProcessor.from_pretrained(student_id)
-    print(f"[distill] Loading frozen teacher: {teacher_id} (4bit={teacher_4bit}) ...", flush=True)
-    if teacher_4bit and device == "cuda":
-        from transformers import BitsAndBytesConfig
-        qcfg = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-        )
-        teacher = AutoModelForImageTextToText.from_pretrained(
-            teacher_id, quantization_config=qcfg, device_map="auto"
-        )
-    else:
-        teacher = AutoModelForImageTextToText.from_pretrained(
-            teacher_id, dtype="auto" if "FP8" in teacher_id else dtype, device_map="auto" if device == "cuda" else None
-        )
-    teacher.eval()
-    for p in teacher.parameters():
-        p.requires_grad = False
+    teacher_ids = [t.strip() for t in teacher_id.split(",") if t.strip()]
+    teachers = []
+    for tid in teacher_ids:
+        print(f"[distill] Loading frozen teacher: {tid} (4bit={teacher_4bit}) ...", flush=True)
+        if teacher_4bit and device == "cuda":
+            from transformers import BitsAndBytesConfig
+            qcfg = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_compute_dtype=torch.bfloat16,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+            )
+            t_mod = AutoModelForImageTextToText.from_pretrained(
+                tid, quantization_config=qcfg, device_map="auto"
+            )
+        else:
+            t_mod = AutoModelForImageTextToText.from_pretrained(
+                tid, dtype="auto" if "FP8" in tid else dtype, device_map="auto" if device == "cuda" else None
+            )
+        t_mod.eval()
+        for p in t_mod.parameters():
+            p.requires_grad = False
+        teachers.append((tid, t_mod))
 
     print(f"[distill] Loading student ({mode}): {student_id} ...", flush=True)
     base_student = AutoModelForImageTextToText.from_pretrained(
@@ -254,16 +258,27 @@ def train_online_distill(
             batch = {k: v.to(device, non_blocking=True) if hasattr(v, "to") else v for k, v in f_in.items()}
             labels = labels.to(device, non_blocking=True)
 
-            # Teacher forward pass (no grad) + verify if teacher argmax hits/closely matches true bbox.
+            # Simultaneous Multi-Teacher forward pass (no grad) + GT-gated ensemble averaging.
             with torch.inference_mode():
-                t_logits = teacher(**batch).logits
-                t_pred_ids = t_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
-                t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
-                tx, ty = parse_teacher_forced_coords(t_text, ow, oh)
-                t_rew = metrics.click_reward(tx, ty, bbox, [ow, oh]) if (tx is not None and ty is not None) else 0.0
-                t_hit = metrics.point_in_bbox(tx, ty, bbox) or (t_rew >= 0.45)
-                if teacher_seen == 0:
-                    print(f"[distill] sample0 target={target_json!r} teacher_forced={t_text!r} parsed=({tx},{ty}) hit={t_hit}", flush=True)
+                hit_logits = []
+                last_t_logits = None
+                for tid, t_mod in teachers:
+                    tl = t_mod(**batch).logits
+                    last_t_logits = tl
+                    t_pred_ids = tl[0, prompt_len - 1 : -1].argmax(dim=-1)
+                    t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
+                    tx, ty = parse_teacher_forced_coords(t_text, ow, oh)
+                    t_rew = metrics.click_reward(tx, ty, bbox, [ow, oh]) if (tx is not None and ty is not None) else 0.0
+                    if metrics.point_in_bbox(tx, ty, bbox) or (t_rew >= 0.45):
+                        hit_logits.append(tl)
+                    if teacher_seen == 0:
+                        print(f"[distill] sample0 [{tid}] target={target_json!r} teacher_forced={t_text!r} parsed=({tx},{ty}) rew={t_rew:.2f}", flush=True)
+                t_hit = len(hit_logits) > 0
+                t_logits = (
+                    torch.stack(hit_logits, dim=0).mean(dim=0)
+                    if len(hit_logits) > 1
+                    else (hit_logits[0] if hit_logits else last_t_logits)
+                )
 
             teacher_seen += 1
             teacher_hits += int(t_hit)
