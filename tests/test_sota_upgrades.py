@@ -8,6 +8,7 @@ from PIL import Image
 
 from harness.models import DummyHoloModel
 from strategies.subpatch_shift import SubPatchShiftStrategy, consensus_point
+from strategies.trained_zoom import TrainedZoomStrategy, compute_crop_box
 from train.augment import augment_sample, synthetic_zoom_crop
 from train.grpo import gaussian_point_reward, grpo_reward
 
@@ -73,3 +74,21 @@ def test_subpatch_shift_strategy_runs_all_views_when_forced():
     assert pred.x is not None and pred.y is not None
     assert 480.0 <= pred.x <= 505.0
     assert 480.0 <= pred.y <= 505.0
+
+
+def test_compute_crop_box_clamps_to_image_bounds():
+    bx1, by1, bx2, by2 = compute_crop_box(10, 10, 1920, 1080, crop_ratio=0.45)
+    assert bx1 == 0 and by1 == 0
+    assert bx2 <= 1920 and by2 <= 1080
+    assert (bx2 - bx1) >= 384 and (by2 - by1) >= 384
+
+
+def test_trained_zoom_strategy_maps_pass2_coordinates_cleanly():
+    im = Image.new("RGB", (2000, 1000), (10, 10, 10))
+    model = DummyHoloModel()
+    strat = TrainedZoomStrategy(always_zoom=True, crop_ratio=0.5)
+    pred = strat.predict(im, "click tiny tool", model)
+    assert pred.passes == 2
+    assert pred.x is not None and pred.y is not None
+    assert 980.0 <= pred.x <= 1020.0
+    assert 480.0 <= pred.y <= 520.0
