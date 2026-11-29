@@ -177,37 +177,50 @@ def train_grpo(
             skipped_zero_var += 1
             continue
 
-        # 2. Compute GRPO policy gradient + KL penalty against base weights (disable_adapter).
+        # 2. Vectorized batched GRPO policy gradient + KL penalty (saturates 80GB A100/H100!).
         model.train()
         optimizer.zero_grad(set_to_none=True)
-        total_loss = 0.0
+        active_idx = [i for i in range(group_size) if advs[i] != 0.0 and seqs[i, prompt_len:].numel() > 0]
+        if not active_idx:
+            continue
 
-        for i in range(group_size):
-            if advs[i] == 0.0:
+        batch_seqs = seqs[active_idx]
+        bsz = batch_seqs.shape[0]
+        comp_ids = batch_seqs[:, prompt_len:]
+        pad_id = processor.tokenizer.pad_token_id
+        comp_mask = (comp_ids != pad_id).float() if pad_id is not None else torch.ones_like(comp_ids, dtype=torch.float32)
+
+        fwd_in = {}
+        for k, v in p_in.items():
+            if k in {"input_ids", "attention_mask"}:
                 continue
-            seq_i = seqs[i : i + 1]
-            comp_ids = seq_i[:, prompt_len:]
-            if comp_ids.shape[-1] == 0:
-                continue
+            if hasattr(v, "repeat") and v.ndim >= 1:
+                if k in {"pixel_values", "image_grid_thw"}:
+                    fwd_in[k] = v.repeat(bsz, *([1] * (v.ndim - 1)))
+                else:
+                    fwd_in[k] = v.expand(bsz, *v.shape[1:])
+            else:
+                fwd_in[k] = v
+        fwd_in["input_ids"] = batch_seqs
+        fwd_in["attention_mask"] = (batch_seqs != pad_id).long() if pad_id is not None else torch.ones_like(batch_seqs)
 
-            fwd_in = {k: v for k, v in p_in.items() if k != "input_ids" and k != "attention_mask"}
-            fwd_in["input_ids"] = seq_i
-            fwd_in["attention_mask"] = torch.ones_like(seq_i)
+        logits = model(**fwd_in).logits[:, prompt_len - 1 : -1, :]
+        log_probs = F.log_softmax(logits.float(), dim=-1)
+        tok_lp = log_probs.gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
 
-            logits = model(**fwd_in).logits[:, prompt_len - 1 : -1, :]
-            log_probs = F.log_softmax(logits.float(), dim=-1)
-            tok_lp = log_probs.gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
+        with torch.no_grad():
+            with model.disable_adapter():
+                ref_logits = model(**fwd_in).logits[:, prompt_len - 1 : -1, :]
+                ref_lp = F.log_softmax(ref_logits.float(), dim=-1).gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
 
-            with torch.no_grad():
-                with model.disable_adapter():
-                    ref_logits = model(**fwd_in).logits[:, prompt_len - 1 : -1, :]
-                    ref_lp = F.log_softmax(ref_logits.float(), dim=-1).gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
+        kl_per_seq = ((torch.exp(ref_lp - tok_lp) - (ref_lp - tok_lp) - 1.0) * comp_mask).sum(dim=-1) / comp_mask.sum(dim=-1).clamp_min(1.0)
+        lp_per_seq = (tok_lp * comp_mask).sum(dim=-1) / comp_mask.sum(dim=-1).clamp_min(1.0)
+        adv_tensor = torch.tensor([advs[i] for i in active_idx], device=device, dtype=torch.float32)
 
-            kl = (torch.exp(ref_lp - tok_lp) - (ref_lp - tok_lp) - 1.0).mean()
-            w_diff = difficulty_weight(row["bbox"], row["img_size"])
-            pg_loss = w_diff * (-(advs[i] * tok_lp.mean()) + kl_beta * kl)
-            (pg_loss / group_size).backward()
-            total_loss += float(pg_loss.item()) / group_size
+        w_diff = difficulty_weight(row["bbox"], row["img_size"])
+        pg_loss = (w_diff * (-(adv_tensor * lp_per_seq) + kl_beta * kl_per_seq)).mean()
+        pg_loss.backward()
+        total_loss = float(pg_loss.item())
 
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()

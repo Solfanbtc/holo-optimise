@@ -10,7 +10,22 @@ from PIL import Image
 
 from harness import models
 from strategies.native_tool import NativeToolStrategy
-from train import augment, data_builder, grpo
+from train import augment, data_builder, distill_online, grpo
+
+
+def test_gated_distill_loss_ignores_teacher_when_teacher_misses():
+    import torch
+
+    s_logits = torch.randn(1, 5, 16)
+    t_logits = torch.randn(1, 5, 16)
+    labels = torch.tensor([[-100, -100, 3, 7, 2]])
+    loss_miss, ce_m, kl_m = distill_online.gated_distill_loss(s_logits, t_logits, labels, teacher_hit=False)
+    loss_hit, ce_h, kl_h = distill_online.gated_distill_loss(s_logits, t_logits, labels, teacher_hit=True)
+    assert kl_m == 0.0
+    assert kl_h > 0.0
+    assert ce_m == pytest.approx(ce_h, abs=1e-5)
+    assert float(loss_miss.item()) == pytest.approx(ce_m, abs=1e-5)
+    assert float(loss_hit.item()) != float(loss_miss.item())
 
 
 def test_native_xml_tool_call_parsing_and_strategy():
