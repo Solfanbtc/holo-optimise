@@ -242,10 +242,25 @@ def train_online_distill(
             teacher_hits += int(t_hit)
 
             s_logits = student(**batch).logits
+            with torch.no_grad():
+                s_pred_ids = s_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
+                s_text = processor.decode(s_pred_ids, skip_special_tokens=True).strip()
+                sx, sy = models.parse_coordinates(s_text, ow, oh)
+                s_hit = metrics.point_in_bbox(sx, sy, bbox)
+
             loss, ce_v, kl_v = gated_distill_loss(
                 s_logits, t_logits, labels, teacher_hit=t_hit, alpha_hit=alpha_hit, temperature=temperature, kl_mode=kl_mode
             )
-            (loss / grad_accum).backward()
+            # Online Hard-Disagreement Weighting:
+            # - Student missed & Teacher hit (pure gold!) -> 2.0x weight
+            # - Student already hit & Teacher hit -> 0.25x gentle anchor (prevents forgetting!)
+            if (not s_hit) and t_hit:
+                disagreement_w = 2.0
+            elif s_hit and t_hit:
+                disagreement_w = 0.25
+            else:
+                disagreement_w = 1.0
+            ((disagreement_w * loss) / grad_accum).backward()
             sum_ce += ce_v
             sum_kl += kl_v
             micro += 1
