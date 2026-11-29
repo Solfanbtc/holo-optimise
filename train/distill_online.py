@@ -34,8 +34,15 @@ def gated_distill_loss(
     teacher_hit: bool,
     alpha_hit: float = 0.60,
     temperature: float = 2.0,
+    kl_mode: str = "js",
 ):
-    """Combined CE + GT-gated KL divergence strictly on unmasked assistant coordinate tokens."""
+    """Combined CE + GT-gated KL/JS divergence strictly on unmasked assistant coordinate tokens.
+
+    kl_mode:
+      - 'js' (default): Jensen-Shannon divergence (mode-seeking + stable for small 0.8B students)
+      - 'reverse_kl': Reverse KL D_KL(student || teacher) (sharp mode-seeking, UI-Venus-2 style)
+      - 'forward_kl': Forward KL D_KL(teacher || student)
+    """
     import torch
     import torch.nn.functional as F
 
@@ -49,8 +56,22 @@ def gated_distill_loss(
         return ce_loss, float(ce_loss.item()), 0.0
 
     s_logp = F.log_softmax(shift_s[mask] / temperature, dim=-1)
-    t_prob = F.softmax(shift_t[mask] / temperature, dim=-1)
-    kl_loss = F.kl_div(s_logp, t_prob, reduction="batchmean") * (temperature ** 2)
+    t_logp = F.log_softmax(shift_t[mask] / temperature, dim=-1)
+    s_prob = s_logp.exp()
+    t_prob = t_logp.exp()
+
+    if kl_mode == "reverse_kl":
+        kl_loss = F.kl_div(t_logp, s_prob, reduction="batchmean") * (temperature ** 2)
+    elif kl_mode == "js":
+        m_prob = (0.5 * (s_prob + t_prob)).clamp_min(1e-8)
+        m_logp = m_prob.log()
+        kl_loss = 0.5 * (
+            F.kl_div(m_logp, s_prob, reduction="batchmean")
+            + F.kl_div(m_logp, t_prob, reduction="batchmean")
+        ) * (temperature ** 2)
+    else:
+        kl_loss = F.kl_div(s_logp, t_prob, reduction="batchmean") * (temperature ** 2)
+
     total = (1.0 - alpha_hit) * ce_loss + alpha_hit * kl_loss
     return total, float(ce_loss.item()), float(kl_loss.item())
 
@@ -60,18 +81,23 @@ def train_online_distill(
     out_dir: Path,
     *,
     student_id: str = "Hcompany/Holo-3.1-0.8B",
-    teacher_id: str = "Hcompany/Holo-3.1-9B",
+    teacher_id: str = "inclusionAI/UI-Venus-2-9B",
+    mode: str = "lora",
+    lora_r: int = 64,
+    lora_alpha: int = 128,
+    kl_mode: str = "js",
     epochs: int = 2,
     lr: float = 2e-5,
     vit_lr: float = 5e-6,
     grad_accum: int = 8,
-    alpha_hit: float = 0.60,
-    temperature: float = 2.0,
+    alpha_hit: float = 0.65,
+    temperature: float = 1.5,
     max_image_edge: int = 1920,
     save_every: int = 100,
     seed: int = 42,
 ) -> Path:
     import torch
+    from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
     torch.manual_seed(seed)
@@ -95,24 +121,38 @@ def train_online_distill(
     for p in teacher.parameters():
         p.requires_grad = False
 
-    print(f"[distill] Loading full-FT student (ViT + LLM unfrozen): {student_id} ...", flush=True)
-    student = AutoModelForImageTextToText.from_pretrained(
+    print(f"[distill] Loading student ({mode}): {student_id} ...", flush=True)
+    base_student = AutoModelForImageTextToText.from_pretrained(
         student_id, dtype=dtype, device_map=device if device == "cuda" else None
     )
-    student.gradient_checkpointing_enable()
 
-    vit_params, llm_params = [], []
-    for name, p in student.named_parameters():
-        p.requires_grad = True
-        if "visual" in name or "vision" in name:
-            vit_params.append(p)
-        else:
-            llm_params.append(p)
-    optimizer = torch.optim.AdamW(
-        [{"params": vit_params, "lr": vit_lr}, {"params": llm_params, "lr": lr}],
-        weight_decay=0.01,
-        fused=(device == "cuda"),
-    )
+    if mode == "lora":
+        lora_cfg = LoraConfig(
+            r=lora_r,
+            lora_alpha=lora_alpha,
+            lora_dropout=0.05,
+            bias="none",
+            task_type="CAUSAL_LM",
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        )
+        student = get_peft_model(base_student, lora_cfg)
+        student.print_trainable_parameters()
+        optimizer = torch.optim.AdamW(student.parameters(), lr=lr, weight_decay=0.01, fused=(device == "cuda"))
+    else:
+        base_student.gradient_checkpointing_enable()
+        student = base_student
+        vit_params, llm_params = [], []
+        for name, p in student.named_parameters():
+            p.requires_grad = True
+            if "visual" in name or "vision" in name:
+                vit_params.append(p)
+            else:
+                llm_params.append(p)
+        optimizer = torch.optim.AdamW(
+            [{"params": vit_params, "lr": vit_lr}, {"params": llm_params, "lr": lr}],
+            weight_decay=0.01,
+            fused=(device == "cuda"),
+        )
 
     if device == "cuda":
         alloc_gb = torch.cuda.memory_allocated() / (1024 ** 3)
@@ -190,7 +230,7 @@ def train_online_distill(
 
             s_logits = student(**batch).logits
             loss, ce_v, kl_v = gated_distill_loss(
-                s_logits, t_logits, labels, teacher_hit=t_hit, alpha_hit=alpha_hit, temperature=temperature
+                s_logits, t_logits, labels, teacher_hit=t_hit, alpha_hit=alpha_hit, temperature=temperature, kl_mode=kl_mode
             )
             (loss / grad_accum).backward()
             sum_ce += ce_v
@@ -206,8 +246,11 @@ def train_online_distill(
                 else:
                     prog = (opt_step - warmup) / max(1, total_steps - warmup)
                     scale = 0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
-                optimizer.param_groups[0]["lr"] = vit_lr * scale
-                optimizer.param_groups[1]["lr"] = lr * scale
+                if mode == "lora":
+                    optimizer.param_groups[0]["lr"] = lr * scale
+                else:
+                    optimizer.param_groups[0]["lr"] = vit_lr * scale
+                    optimizer.param_groups[1]["lr"] = lr * scale
 
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
@@ -228,9 +271,13 @@ def train_online_distill(
                     processor.save_pretrained(ckpt)
 
     final_dir = out_dir / "merged_model"
-    student.save_pretrained(final_dir)
+    if mode == "lora":
+        merged = student.merge_and_unload()
+        merged.save_pretrained(final_dir)
+    else:
+        student.save_pretrained(final_dir)
     processor.save_pretrained(final_dir)
-    print(f"[distill] Saved final distilled 0.8B model -> {final_dir}", flush=True)
+    print(f"[distill] Saved final distilled 0.8B model ({mode}) -> {final_dir}", flush=True)
     return final_dir
 
 
@@ -239,13 +286,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--train-jsonl", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--student", default="Hcompany/Holo-3.1-0.8B")
-    parser.add_argument("--teacher", default="Hcompany/Holo-3.1-9B")
+    parser.add_argument("--teacher", default="inclusionAI/UI-Venus-2-9B")
+    parser.add_argument("--mode", choices=["lora", "full"], default="lora")
+    parser.add_argument("--lora-r", type=int, default=64)
+    parser.add_argument("--lora-alpha", type=int, default=128)
+    parser.add_argument("--kl-mode", choices=["js", "reverse_kl", "forward_kl"], default="js")
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--vit-lr", type=float, default=5e-6)
     parser.add_argument("--grad-accum", type=int, default=8)
-    parser.add_argument("--alpha-hit", type=float, default=0.60)
-    parser.add_argument("--temperature", type=float, default=2.0)
+    parser.add_argument("--alpha-hit", type=float, default=0.65)
+    parser.add_argument("--temperature", type=float, default=1.5)
     parser.add_argument("--max-image-edge", type=int, default=1920)
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
@@ -256,6 +307,10 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         student_id=args.student,
         teacher_id=args.teacher,
+        mode=args.mode,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        kl_mode=args.kl_mode,
         epochs=args.epochs,
         lr=args.lr,
         vit_lr=args.vit_lr,
