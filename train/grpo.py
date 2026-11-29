@@ -228,10 +228,16 @@ def train_grpo(
         comp_mask = (comp_ids != pad_id).float() if pad_id is not None else torch.ones_like(comp_ids, dtype=torch.float32)
 
         fwd_in = {}
+        comp_len = batch_seqs.shape[1] - prompt_len
         for k, v in p_in.items():
             if k in {"input_ids", "attention_mask"}:
                 continue
-            if hasattr(v, "repeat") and v.ndim >= 1:
+            if k == "mm_token_type_ids" and hasattr(v, "shape"):
+                # Generated completion tokens are text (type 0); pad mm_token_type_ids to full seq len.
+                v_exp = v.expand(bsz, *v.shape[1:])
+                zeros = torch.zeros((bsz, comp_len), dtype=v.dtype, device=v.device)
+                fwd_in[k] = torch.cat([v_exp, zeros], dim=1)
+            elif hasattr(v, "repeat") and v.ndim >= 1:
                 if k in {"pixel_values", "image_grid_thw"}:
                     fwd_in[k] = v.repeat(bsz, *([1] * (v.ndim - 1)))
                 else:
