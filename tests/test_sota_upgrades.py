@@ -147,3 +147,18 @@ def test_add_visual_spotlight_keeps_target_bright_and_dims_background():
     arr = np.asarray(spot)
     assert arr[200, 200, 0] > 195  # center of target stays bright
     assert arr[10, 10, 0] < 150    # distant background is dimmed
+
+
+def test_eval_fast_uses_valid_compute_report():
+    from harness import metrics
+
+    rec = [{
+        "id": "x1", "source": "screenspot_v2", "platform": "desktop", "ui_type": "icon",
+        "application": "app", "instruction": "click", "img_size": [1000, 1000],
+        "bbox": [400, 400, 600, 600], "pred_x": 500.0, "pred_y": 500.0,
+        "confidence": 0.9, "hit": True, "reward": 1.0, "latency_ms": 100.0,
+        "input_tokens": 500, "output_tokens": 12, "passes": 1, "raw_output": '{"x":500,"y":500}',
+    }]
+    rep = metrics.compute_report(rec, gpu_hourly_usd=0.45)
+    assert rep["accuracy"] == 1.0
+    assert rep["n"] == 1

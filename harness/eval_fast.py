@@ -90,16 +90,19 @@ def _batched_generate(
 
     inputs, prompt_len = _build_batch_inputs(processor, images, instructions, device)
     t0 = time.perf_counter()
+    gen_kwargs: dict[str, Any] = {
+        "max_new_tokens": 18,
+        "do_sample": False,
+        "return_dict_in_generate": True,
+        "output_scores": True,
+    }
+    # IMPORTANT: stop_strings stops ALL items in a batch when the shortest item finishes,
+    # truncating longer coordinates! Only use stop_strings when batch_size == 1.
+    if len(images) == 1:
+        gen_kwargs["stop_strings"] = ["}"]
+        gen_kwargs["tokenizer"] = processor.tokenizer
     with torch.inference_mode():
-        gen = model.generate(
-            **inputs,
-            max_new_tokens=20,
-            do_sample=False,
-            stop_strings=["}"],
-            tokenizer=processor.tokenizer,
-            return_dict_in_generate=True,
-            output_scores=True,
-        )
+        gen = model.generate(**inputs, **gen_kwargs)
     batch_ms = (time.perf_counter() - t0) * 1000.0
     per_item_ms = batch_ms / max(len(images), 1)
 
@@ -308,7 +311,7 @@ def run_fast_eval(
                 print(f"[eval_fast] {len(predictions)}/{len(rows)} acc={acc_so_far*100:.2f}% ms/img={tot_ms[0]:.0f}", flush=True)
 
     data.write_jsonl(out_dir / "predictions.jsonl", predictions)
-    summary = metrics.summarize_predictions(predictions, gpu_hourly_usd=gpu_hourly_usd)
+    summary = metrics.compute_report(predictions, gpu_hourly_usd=gpu_hourly_usd)
     report = {
         "run_id": run_id,
         "model_id": model_id,
