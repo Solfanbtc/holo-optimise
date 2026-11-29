@@ -49,6 +49,7 @@ def train_sft(
     lora_alpha: int = 64,
     max_image_edge: int = 1920,
     use_augment: bool = True,
+    grad_checkpointing: bool = False,
     save_every: int = 100,
     merge_and_save: bool = True,
     seed: int = 42,
@@ -65,6 +66,9 @@ def train_sft(
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    if device == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
 
     processor = AutoProcessor.from_pretrained(model_id)
     base_model = AutoModelForImageTextToText.from_pretrained(
@@ -72,8 +76,10 @@ def train_sft(
         dtype=dtype,
         device_map="auto" if device == "cuda" else None,
     )
-    base_model.gradient_checkpointing_enable()
+    if grad_checkpointing:
+        base_model.gradient_checkpointing_enable()
 
+    use_fused = device == "cuda"
     if mode == "full":
         # Unfreeze all 800M parameters with differential LR (lower on vision encoder ViT).
         model = base_model
@@ -87,8 +93,9 @@ def train_sft(
         optimizer = torch.optim.AdamW(
             [{"params": vit_params, "lr": vit_lr}, {"params": llm_params, "lr": lr}],
             weight_decay=0.01,
+            fused=use_fused,
         )
-        print(f"[sft] Full-FT mode: vit_tensors={len(vit_params)} (lr={vit_lr}), llm_tensors={len(llm_params)} (lr={lr})", flush=True)
+        print(f"[sft] Full-FT mode: vit_tensors={len(vit_params)} (lr={vit_lr}), llm_tensors={len(llm_params)} (lr={lr}), grad_ckpt={grad_checkpointing}, fused={use_fused}", flush=True)
     else:
         lora_cfg = LoraConfig(
             r=lora_r,
@@ -100,7 +107,7 @@ def train_sft(
         )
         model = get_peft_model(base_model, lora_cfg)
         model.print_trainable_parameters()
-        optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, fused=use_fused)
 
     total_steps = max(1, (len(rows) * epochs) // grad_accum)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -215,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lora-alpha", type=int, default=64)
     parser.add_argument("--max-image-edge", type=int, default=1920)
     parser.add_argument("--no-augment", action="store_true")
+    parser.add_argument("--grad-ckpt", action="store_true", help="enable gradient checkpointing (only needed on <24GB GPUs)")
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--no-merge", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -233,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         lora_alpha=args.lora_alpha,
         max_image_edge=args.max_image_edge,
         use_augment=not args.no_augment,
+        grad_checkpointing=args.grad_ckpt,
         save_every=args.save_every,
         merge_and_save=not args.no_merge,
         seed=args.seed,
