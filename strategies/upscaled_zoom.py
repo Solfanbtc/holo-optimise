@@ -187,12 +187,13 @@ class RecursiveUpscaledZoomStrategy(Strategy):
         )
         lx, ly = parse_coordinates(out.text, cw, ch)
         lp = out.mean_logprob if out.mean_logprob is not None else -0.5
-        if lx is None or ly is None or lx < 0.02 * cw or lx > 0.98 * cw or ly < 0.02 * ch or ly > 0.98 * ch:
+        if lx is None or ly is None or lx < 0.04 * cw or lx > 0.96 * cw or ly < 0.04 * ch or ly > 0.96 * ch:
             return None, None, lp, out, (bx1, by1, bx2, by2)
         return max(0.0, min(float(w - 1), bx1 + lx)), max(0.0, min(float(h - 1), by1 + ly)), lp, out, (bx1, by1, bx2, by2)
 
     def predict(self, image: Image.Image, instruction: str, model: Any) -> Prediction:
         w, h = image.size
+        diag = max(math.hypot(w, h), 1.0)
         out1 = model.generate(
             image=image,
             user_prompt=f"Locate the UI element for: {instruction}",
@@ -220,11 +221,13 @@ class RecursiveUpscaledZoomStrategy(Strategy):
         raws.append(out2.text)
 
         cur_x, cur_y, cur_lp = (x2, y2, lp2) if (x2 is not None and lp2 >= lp1 - 0.35) else (x1, y1, lp1)
-        if cur_lp >= self.p2_threshold:
+        # Convergence early-stop: if Pass 1 and Pass 2 already agree tightly (<1.2% of diag), stop in 2 passes!
+        p12_dist = math.hypot(cur_x - x1, cur_y - y1) if x2 is not None else diag
+        if cur_lp >= self.p2_threshold or (x2 is not None and p12_dist <= 0.012 * diag):
             return Prediction(
                 x=cur_x, y=cur_y, confidence=math.exp(max(-8.0, min(0.0, cur_lp))),
                 raw_output=" | ".join(raws), input_tokens=tot_in, output_tokens=tot_out,
-                passes=2, meta={"latency_ms": tot_ms, "stage": 2, "lp1": lp1, "lp2": lp2},
+                passes=2, meta={"latency_ms": tot_ms, "stage": 2, "lp1": lp1, "lp2": lp2, "p12_dist": round(p12_dist, 1)},
             )
 
         x3, y3, lp3, out3, _ = self._zoom_pass(image, cur_x, cur_y, 0.25, 2.5, instruction, model)

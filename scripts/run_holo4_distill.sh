@@ -81,13 +81,13 @@ cp -r runs/evals/devconfirm_holo4_08b_final "$DRIVE_RUNS/"
 python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_final
 cp -r runs/evals/full_oswg_holo4_08b_final "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:UpscaledZoomStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_final_zoom
-cp -r runs/evals/full_oswg_holo4_08b_final_zoom "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_final_reczoom
+cp -r runs/evals/full_oswg_holo4_08b_final_reczoom "$DRIVE_RUNS/"
 
 python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_final
 cp -r runs/evals/full_sspro_holo4_08b_final "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:UpscaledZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_final_zoom
-cp -r runs/evals/full_sspro_holo4_08b_final_zoom "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_final_reczoom
+cp -r runs/evals/full_sspro_holo4_08b_final_reczoom "$DRIVE_RUNS/"
 
 echo "HOLO4-0.8B COMPLETE!"
