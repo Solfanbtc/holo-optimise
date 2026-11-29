@@ -66,12 +66,95 @@ def filter_contaminated(
     return kept, len(samples) - len(kept)
 
 
+def load_os_atlas_desktop(
+    out_dir: Path,
+    domain: str = "linux",
+    max_samples: int = 1500,
+    max_area_ratio: float = 0.01,
+    min_width: int = 1024,
+    forbidden: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Download OS-Copilot/OS-Atlas-data desktop_domain (linux or macos) and extract small targets."""
+    import zipfile
+    from huggingface_hub import hf_hub_download
+
+    if forbidden is None:
+        forbidden = load_forbidden_hashes()
+    img_dir = out_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    json_path = hf_hub_download(
+        "OS-Copilot/OS-Atlas-data",
+        filename=f"desktop_domain/{domain}_splited.json",
+        repo_type="dataset",
+    )
+    zip_path = hf_hub_download(
+        "OS-Copilot/OS-Atlas-data",
+        filename=f"desktop_domain/{domain}_images.zip",
+        repo_type="dataset",
+    )
+    records = json.loads(Path(json_path).read_text())
+    collected: list[dict[str, Any]] = []
+    skipped_leak = 0
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        name_map = {Path(n).name: n for n in zf.namelist() if not n.endswith("/")}
+        for rec_idx, rec in enumerate(records):
+            if len(collected) >= max_samples:
+                break
+            fname = Path(rec.get("img_filename", "")).name
+            zname = name_map.get(fname)
+            if not zname:
+                continue
+            raw_bytes = zf.read(zname)
+            img_sha = hashlib.sha256(raw_bytes).hexdigest()
+            if img_sha in forbidden:
+                skipped_leak += 1
+                continue
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                im = im.convert("RGB")
+                w, h = im.size
+            if w < min_width:
+                continue
+            img_path = img_dir / f"{img_sha[:16]}.png"
+            if not img_path.exists():
+                img_path.write_bytes(raw_bytes)
+
+            for el_idx, el in enumerate(rec.get("elements", [])):
+                if len(collected) >= max_samples:
+                    break
+                raw_bbox = el.get("bbox")
+                instr = str(el.get("instruction", "")).strip()
+                if not raw_bbox or len(raw_bbox) != 4 or not instr:
+                    continue
+                bbox = normalize_raw_bbox(list(raw_bbox), w, h)
+                if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+                    continue
+                area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / float(w * h)
+                if area_ratio > max_area_ratio:
+                    continue
+                collected.append({
+                    "id": f"osatlas_{domain}_{rec_idx:05d}_{el_idx:03d}",
+                    "source": f"os_atlas_{domain}",
+                    "instruction": instr,
+                    "image_path": str(img_path),
+                    "img_size": [w, h],
+                    "bbox": bbox,
+                    "area_ratio": round(area_ratio, 6),
+                    "target_json": format_holo_target(bbox, [w, h]),
+                    "image_sha256": img_sha,
+                })
+    print(f"[data_builder] OS-Atlas {domain}: collected={len(collected)} (leak_skipped={skipped_leak})", flush=True)
+    return collected
+
+
 def build_showui_desktop(
     out_dir: Path,
     max_samples: int = 4000,
     max_area_ratio: float = 0.01,
     min_width: int = 1280,
     mine_model_id: str | None = None,
+    os_atlas_linux: int = 0,
 ) -> list[dict[str, Any]]:
     """Stream showlab/ShowUI-desktop, keep high-res small targets, and optionally mine hard misses."""
     from datasets import load_dataset
@@ -153,6 +236,17 @@ def build_showui_desktop(
         if len(collected) % 200 == 0:
             print(f"[data_builder] collected={len(collected)}/{max_samples} (easy_skipped={skipped_easy}, leak_skipped={skipped_leak})", flush=True)
 
+    if os_atlas_linux > 0:
+        collected.extend(
+            load_os_atlas_desktop(
+                out_dir=out_dir,
+                domain="linux",
+                max_samples=os_atlas_linux,
+                max_area_ratio=max_area_ratio,
+                forbidden=forbidden,
+            )
+        )
+
     # Mix in 15% replay from dev_search (ScreenSpot-v2 mobile/web/desktop) to prevent forgetting.
     dev_search_path = REPO / "data" / "splits" / "dev_search.jsonl"
     if dev_search_path.exists():
@@ -191,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-area-ratio", type=float, default=0.01)
     parser.add_argument("--min-width", type=int, default=1280)
     parser.add_argument("--mine-model", default=None, help="optional model id to filter out already-correct easy examples")
+    parser.add_argument("--os-atlas-linux", type=int, default=0, help="optional extra OS-Atlas Linux desktop samples")
     args = parser.parse_args(argv)
     build_showui_desktop(
         out_dir=args.out_dir,
@@ -198,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         max_area_ratio=args.max_area_ratio,
         min_width=args.min_width,
         mine_model_id=args.mine_model,
+        os_atlas_linux=args.os_atlas_linux,
     )
     return 0
 
