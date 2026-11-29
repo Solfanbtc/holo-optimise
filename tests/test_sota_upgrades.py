@@ -1,0 +1,75 @@
+"""Unit tests for SOTA competitor upgrades: GUI-G2 Gaussian reward, HuzzleWorld zoom crop, SubPatchShift."""
+
+from __future__ import annotations
+
+import random
+
+from PIL import Image
+
+from harness.models import DummyHoloModel
+from strategies.subpatch_shift import SubPatchShiftStrategy, consensus_point
+from train.augment import augment_sample, synthetic_zoom_crop
+from train.grpo import gaussian_point_reward, grpo_reward
+
+
+def test_gaussian_point_reward_monotonic_and_adaptive():
+    bbox = [100, 100, 120, 120]  # tiny 20x20 icon on 1920x1080
+    img_size = [1920, 1080]
+    r_center = gaussian_point_reward(110, 110, bbox, img_size)
+    r_edge = gaussian_point_reward(101, 101, bbox, img_size)
+    r_near = gaussian_point_reward(130, 110, bbox, img_size)
+    r_far = gaussian_point_reward(600, 500, bbox, img_size)
+
+    assert r_center > r_edge >= 1.0
+    assert 0.0 < r_far < r_near < 1.0
+
+
+def test_grpo_reward_gaussian_default_with_format_bonus():
+    bbox = [500, 500, 540, 540]
+    img_size = [1000, 1000]
+    r_valid = grpo_reward('{"x":520,"y":520}', bbox, img_size)
+    r_unparsed = grpo_reward("nonsense", bbox, img_size)
+    assert r_valid > 1.2
+    assert r_unparsed == 0.0
+
+
+def test_synthetic_zoom_crop_preserves_target_inside_crop():
+    im = Image.new("RGB", (1920, 1080), (30, 30, 35))
+    bbox = [1500, 200, 1524, 224]
+    rng = random.Random(7)
+    for _ in range(25):
+        cropped, new_bb = synthetic_zoom_crop(im, bbox, rng)
+        cw, ch = cropped.size
+        assert cw < 1920 and ch < 1080
+        assert 0 <= new_bb[0] < new_bb[2] <= cw
+        assert 0 <= new_bb[1] < new_bb[3] <= ch
+        assert (new_bb[2] - new_bb[0]) == 24
+        assert (new_bb[3] - new_bb[1]) == 24
+
+
+def test_augment_sample_with_zoom_and_shift():
+    im = Image.new("RGB", (1600, 900), (20, 20, 25))
+    bbox = [400, 300, 430, 330]
+    rng = random.Random(123)
+    out_im, out_bb = augment_sample(im, bbox, rng, p_crop=0.0, p_zoom=1.0, p_shift=1.0)
+    assert 0 <= out_bb[0] < out_bb[2] <= out_im.size[0]
+    assert 0 <= out_bb[1] < out_bb[3] <= out_im.size[1]
+
+
+def test_consensus_point_rejects_single_outlier():
+    pts = [(100.0, 200.0, 0.8), (108.0, 204.0, 0.7), (800.0, 900.0, 0.9)]
+    cx, cy = consensus_point(pts, cluster_radius_px=28.0)
+    assert cx is not None and cy is not None
+    assert 100.0 <= cx <= 108.0
+    assert 200.0 <= cy <= 204.0
+
+
+def test_subpatch_shift_strategy_runs_all_views_when_forced():
+    im = Image.new("RGB", (1000, 1000), (0, 0, 0))
+    model = DummyHoloModel()
+    strat = SubPatchShiftStrategy(always_ensemble=True)
+    pred = strat.predict(im, "click icon", model)
+    assert pred.passes == 3
+    assert pred.x is not None and pred.y is not None
+    assert 480.0 <= pred.x <= 505.0
+    assert 480.0 <= pred.y <= 505.0

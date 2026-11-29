@@ -30,26 +30,63 @@ def difficulty_weight(bbox: list[int], img_size: list[int]) -> float:
     return 1.0
 
 
+def gaussian_point_reward(
+    x: float,
+    y: float,
+    bbox: list[int],
+    img_size: list[int],
+    sigma_scale: float = 0.5,
+    min_sigma_px: float = 6.0,
+) -> float:
+    """GUI-G2 adaptive 2D Gaussian reward scaled to target bbox dimensions.
+
+    - Inside bbox: 1.0 + 0.5 * exp(-0.5 * ((dx/sx)^2 + (dy/sy)^2)) in [1.0, 1.5].
+    - Outside bbox: smooth combination of bbox-scaled Gaussian + wide exploratory tail
+      so near-misses on tiny (<0.1%) icons always receive strong directional gradients.
+    """
+    bw = max(float(bbox[2] - bbox[0]), 1.0)
+    bh = max(float(bbox[3] - bbox[1]), 1.0)
+    cx = (bbox[0] + bbox[2]) / 2.0
+    cy = (bbox[1] + bbox[3]) / 2.0
+
+    sx = max(sigma_scale * bw, min_sigma_px)
+    sy = max(sigma_scale * bh, min_sigma_px)
+    d2_tight = ((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2
+    g_tight = float(np.exp(-0.5 * d2_tight))
+
+    if metrics.point_in_bbox(x, y, bbox):
+        return 1.0 + 0.15 * g_tight
+
+    diag = max(float(np.hypot(img_size[0], img_size[1])), 1.0)
+    s_wide = 0.08 * diag
+    d2_wide = ((x - cx) ** 2 + (y - cy) ** 2) / (s_wide * s_wide)
+    g_wide = float(np.exp(-0.5 * d2_wide))
+    return float(0.65 * g_tight + 0.35 * g_wide)
+
+
 def grpo_reward(
     text: str,
     bbox: list[int],
     img_size: list[int],
     format_bonus: float = 0.1,
     center_bonus: float = 0.15,
+    reward_mode: str = "gaussian",
 ) -> float:
-    """Composite reward: click_reward + inner-center bonus + valid JSON format bonus."""
+    """Composite reward: GUI-G2 adaptive Gaussian (default) or legacy click_reward + format bonus."""
     x, y = models.parse_coordinates(text, img_size[0], img_size[1])
     if x is None or y is None:
         return 0.0
-    r_click = metrics.click_reward(x, y, bbox, img_size)
-    # Extra bonus for clicking inside the inner 50% of the bbox (keeps clicks away from fragile edges).
-    if metrics.point_in_bbox(x, y, bbox):
-        bw = max(bbox[2] - bbox[0], 1)
-        bh = max(bbox[3] - bbox[1], 1)
-        cx = (bbox[0] + bbox[2]) / 2.0
-        cy = (bbox[1] + bbox[3]) / 2.0
-        if abs(x - cx) <= 0.25 * bw and abs(y - cy) <= 0.25 * bh:
-            r_click += center_bonus
+    if reward_mode == "gaussian":
+        r_click = gaussian_point_reward(x, y, bbox, img_size)
+    else:
+        r_click = metrics.click_reward(x, y, bbox, img_size)
+        if metrics.point_in_bbox(x, y, bbox):
+            bw = max(bbox[2] - bbox[0], 1)
+            bh = max(bbox[3] - bbox[1], 1)
+            cx = (bbox[0] + bbox[2]) / 2.0
+            cy = (bbox[1] + bbox[3]) / 2.0
+            if abs(x - cx) <= 0.25 * bw and abs(y - cy) <= 0.25 * bh:
+                r_click += center_bonus
     valid_json = False
     try:
         obj = json.loads(text.strip())
@@ -213,8 +250,9 @@ def train_grpo(
                 ref_logits = model(**fwd_in).logits[:, prompt_len - 1 : -1, :]
                 ref_lp = F.log_softmax(ref_logits.float(), dim=-1).gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
 
-        kl_per_seq = ((torch.exp(ref_lp - tok_lp) - (ref_lp - tok_lp) - 1.0) * comp_mask).sum(dim=-1) / comp_mask.sum(dim=-1).clamp_min(1.0)
-        lp_per_seq = (tok_lp * comp_mask).sum(dim=-1) / comp_mask.sum(dim=-1).clamp_min(1.0)
+        # GUI-G1 length-bias removal: normalize by fixed constant (16.0) rather than variable seq length.
+        kl_per_seq = ((torch.exp(ref_lp - tok_lp) - (ref_lp - tok_lp) - 1.0) * comp_mask).sum(dim=-1) / 16.0
+        lp_per_seq = (tok_lp * comp_mask).sum(dim=-1) / 16.0
         adv_tensor = torch.tensor([advs[i] for i in active_idx], device=device, dtype=torch.float32)
 
         w_diff = difficulty_weight(row["bbox"], row["img_size"])

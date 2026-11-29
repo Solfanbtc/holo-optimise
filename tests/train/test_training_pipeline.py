@@ -78,7 +78,7 @@ def test_grpo_reward_and_group_advantages():
     r_garbage = grpo.grpo_reward("random text", bbox, img_size)
 
     assert r_hit_center == pytest.approx(1.25)
-    assert r_hit_edge == pytest.approx(1.10)
+    assert 1.10 < r_hit_edge < r_hit_center
     assert r_hit_malformed == pytest.approx(1.15)
     assert 0.1 < r_miss_near < 0.7
     assert r_garbage == 0.0

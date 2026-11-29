@@ -55,15 +55,53 @@ def random_context_crop(
     return cropped, [x1 - cx1, y1 - cy1, x2 - cx1, y2 - cy1]
 
 
+def synthetic_zoom_crop(
+    image: Image.Image,
+    bbox: list[int],
+    rng: random.Random,
+    min_scale: float = 0.35,
+    max_scale: float = 0.58,
+) -> tuple[Image.Image, list[int]]:
+    """HuzzleWorld-style off-center magnified zoom crop for micro-icon grounding.
+
+    Crops a 35%..58% sub-window containing the target at a random non-centered position
+    (preventing center-bias cheating) so the model learns high-res zoomed localization.
+    """
+    w, h = image.size
+    x1, y1, x2, y2 = bbox
+    scale = rng.uniform(min_scale, max_scale)
+    cw = min(w, max(x2 - x1 + 96, int(round(w * scale))))
+    ch = min(h, max(y2 - y1 + 96, int(round(h * scale))))
+
+    # Keep target within inner [12%, 88%] of crop so it is clearly visible yet off-center.
+    pad_x = max(16, int(round(0.12 * cw)))
+    pad_y = max(16, int(round(0.12 * ch)))
+    min_cx1 = max(0, x2 - cw + pad_x)
+    max_cx1 = min(w - cw, max(0, x1 - pad_x))
+    min_cy1 = max(0, y2 - ch + pad_y)
+    max_cy1 = min(h - ch, max(0, y1 - pad_y))
+    if min_cx1 > max_cx1 or min_cy1 > max_cy1:
+        return random_context_crop(image, bbox, rng)
+
+    cx1 = rng.randint(min_cx1, max_cx1)
+    cy1 = rng.randint(min_cy1, max_cy1)
+    cropped = image.crop((cx1, cy1, cx1 + cw, cy1 + ch))
+    return cropped, [x1 - cx1, y1 - cy1, x2 - cx1, y2 - cy1]
+
+
 def augment_sample(
     image: Image.Image,
     bbox: list[int],
     rng: random.Random,
-    p_crop: float = 0.5,
+    p_crop: float = 0.35,
+    p_zoom: float = 0.35,
     p_shift: float = 0.8,
 ) -> tuple[Image.Image, list[int]]:
     im, bb = image, list(bbox)
-    if rng.random() < p_crop:
+    u = rng.random()
+    if u < p_zoom:
+        im, bb = synthetic_zoom_crop(im, bb, rng)
+    elif u < p_zoom + p_crop:
         im, bb = random_context_crop(im, bb, rng)
     if rng.random() < p_shift:
         im, bb = random_grid_shift(im, bb, rng)
