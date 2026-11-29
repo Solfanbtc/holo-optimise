@@ -12,7 +12,7 @@ DRIVE_RUNS="/content/drive/MyDrive/holo-optimise-runs"
 WAVE1_MODEL="$DRIVE_RUNS/checkpoints/holo08b_wave1_fullft/merged_model"
 WAVE2_DIR="$DRIVE_RUNS/checkpoints/holo08b_wave2_grpo_v2"
 
-python3 -m harness.data --benchmark all
+python3 -m harness.data --prepare all --verify
 
 echo "=== 1. EVAL WAVE 1 FULL-FT ON ALL 3 BENCHMARKS ==="
 python3 -m harness.eval --model "$WAVE1_MODEL" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_08b_wave1_fullft
