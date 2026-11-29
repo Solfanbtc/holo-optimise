@@ -19,14 +19,18 @@ FINAL_GRPO_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_final_grpo"
 
 python3 -m harness.data --prepare all --verify
 
-echo "=== 1. BUILD 4,500-SAMPLE MULTI-OS DATASET (OS-ATLAS LINUX + MACOS + SHOWUI + REPLAY) ==="
-python3 -m train.data_builder \
-  --out-dir data/train/holo4_multios_4k \
-  --max-samples 1000 \
-  --os-atlas-linux 1800 \
-  --os-atlas-macos 1200 \
-  --max-area-ratio 0.008 \
-  --min-width 1280
+echo "=== 1. BUILD 4,500-SAMPLE MULTI-OS DATASET (REUSE IF CACHED) ==="
+if [ ! -f data/train/holo4_multios_4k/train.jsonl ]; then
+  python3 -m train.data_builder \
+    --out-dir data/train/holo4_multios_4k \
+    --max-samples 1000 \
+    --os-atlas-linux 1800 \
+    --os-atlas-macos 1200 \
+    --max-area-ratio 0.008 \
+    --min-width 1280
+else
+  echo "[cache] Reusing existing data/train/holo4_multios_4k/train.jsonl ($(wc -l < data/train/holo4_multios_4k/train.jsonl) samples)"
+fi
 
 echo "=== 2. TEACHER #1 (FASTEST & #1 SS-PRO 73.0%): inclusionAI/UI-Venus-2-9B (BF16) -> Holo-3.1-0.8B ==="
 python3 -m train.distill_online \

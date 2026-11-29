@@ -126,3 +126,13 @@ def test_eval_fast_make_upscaled_crop_respects_bounds():
     assert box[0] == 0 and box[1] == 0
     assert cw == 1920 and ch == 1080
     assert max(up.size) <= 3456 and max(up.size) > 3000
+
+
+def test_parse_teacher_forced_coords_handles_cross_family_prefix():
+    from train.distill_online import parse_teacher_forced_coords
+
+    # Cross-family teacher predicting '(' instead of '{' at token 0
+    x, y = parse_teacher_forced_coords('("x":500,"y":250}', 1000, 1000)
+    assert x == 500.0 and y == 250.0
+    x2, y2 = parse_teacher_forced_coords('x: 209 y: 971', 3360, 2100)
+    assert x2 is not None and abs(x2 - 702.24) < 1.0

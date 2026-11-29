@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import math
 import random
+import re
 from pathlib import Path
 
 from PIL import Image
@@ -25,6 +26,21 @@ from harness import data, metrics, models
 from strategies.adaptive_zoom import _downscale
 from strategies.baseline import SYSTEM_PROMPT
 from train import augment, data_builder
+
+
+def parse_teacher_forced_coords(text: str, w: int, h: int) -> tuple[float | None, float | None]:
+    """Parse (x, y) from teacher-forced argmax output, tolerating prefix syntax mismatches.
+
+    Cross-family teachers (e.g. UI-Venus-2-9B) may predict '(' instead of '{' at token 0
+    while still predicting exact [0, 1000] coordinate digits after '{"x":' and ',"y":'.
+    """
+    x, y = models.parse_coordinates(text, w, h)
+    if x is not None and y is not None:
+        return x, y
+    nums = [int(n) for n in re.findall(r"\b(\d{1,4})\b", text) if 0 <= int(n) <= 1000]
+    if len(nums) >= 2:
+        return (nums[0] / 1000.0) * w, (nums[1] / 1000.0) * h
+    return None, None
 
 
 def gated_distill_loss(
@@ -238,13 +254,16 @@ def train_online_distill(
             batch = {k: v.to(device, non_blocking=True) if hasattr(v, "to") else v for k, v in f_in.items()}
             labels = labels.to(device, non_blocking=True)
 
-            # Teacher forward pass (no grad) + verify if teacher argmax hits true bbox.
+            # Teacher forward pass (no grad) + verify if teacher argmax hits/closely matches true bbox.
             with torch.inference_mode():
                 t_logits = teacher(**batch).logits
                 t_pred_ids = t_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
                 t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
-                tx, ty = models.parse_coordinates(t_text, ow, oh)
-                t_hit = metrics.point_in_bbox(tx, ty, bbox)
+                tx, ty = parse_teacher_forced_coords(t_text, ow, oh)
+                t_rew = metrics.click_reward(tx, ty, bbox, [ow, oh]) if (tx is not None and ty is not None) else 0.0
+                t_hit = metrics.point_in_bbox(tx, ty, bbox) or (t_rew >= 0.45)
+                if teacher_seen == 0:
+                    print(f"[distill] sample0 target={target_json!r} teacher_forced={t_text!r} parsed=({tx},{ty}) hit={t_hit}", flush=True)
 
             teacher_seen += 1
             teacher_hits += int(t_hit)
@@ -253,7 +272,7 @@ def train_online_distill(
             with torch.no_grad():
                 s_pred_ids = s_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
                 s_text = processor.decode(s_pred_ids, skip_special_tokens=True).strip()
-                sx, sy = models.parse_coordinates(s_text, ow, oh)
+                sx, sy = parse_teacher_forced_coords(s_text, ow, oh)
                 s_hit = metrics.point_in_bbox(sx, sy, bbox)
 
             loss, ce_v, kl_v = gated_distill_loss(
