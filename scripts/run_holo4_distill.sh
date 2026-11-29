@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 nvidia-smi --query-gpu=name,memory.total --format=csv
 pip install -q --upgrade transformers accelerate peft datasets pillow huggingface_hub hf_transfer flash-linear-attention bitsandbytes
 
@@ -10,33 +11,58 @@ export PYTHONPATH=/content/holo-optimise
 export HF_XET_HIGH_PERFORMANCE=1
 
 DRIVE_RUNS="/content/drive/MyDrive/holo-optimise-runs"
-HOLO4_27B_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_from_holo4_27b"
 VENUS_9B_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_from_venus2_9b"
+HOLO4_27B_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_from_holo4_27b"
 HOLO4_35B_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_from_holo4_35b"
 SOUP_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_triple_teacher_soup"
 FINAL_GRPO_DIR="$DRIVE_RUNS/checkpoints/holo4_08b_final_grpo"
 
 python3 -m harness.data --prepare all --verify
 
-echo "=== 1. BUILD 6,900-SAMPLE MULTI-OS DATASET (OS-ATLAS LINUX + MACOS + SHOWUI + REPLAY) ==="
+echo "=== 1. BUILD 4,500-SAMPLE MULTI-OS DATASET (OS-ATLAS LINUX + MACOS + SHOWUI + REPLAY) ==="
 python3 -m train.data_builder \
-  --out-dir data/train/holo4_multios_6k \
-  --max-samples 1500 \
-  --os-atlas-linux 2500 \
-  --os-atlas-macos 2000 \
+  --out-dir data/train/holo4_multios_4k \
+  --max-samples 1000 \
+  --os-atlas-linux 1800 \
+  --os-atlas-macos 1200 \
   --max-area-ratio 0.008 \
   --min-width 1280
 
-echo "=== 2. TEACHER #1: Hcompany/Holo4-27B (85.2% OSWorld, 4-bit NF4) -> Holo-3.1-0.8B (Full Qwen3.5 LoRA + JS-KL + Hard-Disagreement) ==="
+echo "=== 2. TEACHER #1 (FASTEST & #1 SS-PRO 73.0%): inclusionAI/UI-Venus-2-9B (BF16) -> Holo-3.1-0.8B ==="
+python3 -m train.distill_online \
+  --student Hcompany/Holo-3.1-0.8B \
+  --teacher inclusionAI/UI-Venus-2-9B \
+  --mode lora --lora-r 64 --lora-alpha 128 \
+  --kl-mode js --alpha-hit 0.65 --temperature 1.5 \
+  --train-jsonl data/train/holo4_multios_4k/train.jsonl \
+  --out-dir "$VENUS_9B_DIR" \
+  --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 150
+
+M_VENUS="$VENUS_9B_DIR/merged_model"
+
+echo "=== PROBE A: UI-VENUS-2-9B DISTILLED 0.8B (1-PASS & RECURSIVE ZOOM) ==="
+python3 -m harness.eval --model "$M_VENUS" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_holo4_08b_venus2
+cp -r runs/evals/devconfirm_holo4_08b_venus2 "$DRIVE_RUNS/"
+
+python3 -m harness.eval --model "$M_VENUS" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_venus2
+cp -r runs/evals/full_oswg_holo4_08b_venus2 "$DRIVE_RUNS/"
+
+python3 -m harness.eval --model "$M_VENUS" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --limit 200 --run-id sspro200_holo4_08b_venus2
+cp -r runs/evals/sspro200_holo4_08b_venus2 "$DRIVE_RUNS/"
+
+python3 -m harness.eval --model "$M_VENUS" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split screenspot_pro --allow-test --limit 200 --run-id sspro200_holo4_08b_venus2_reczoom
+cp -r runs/evals/sspro200_holo4_08b_venus2_reczoom "$DRIVE_RUNS/"
+
+echo "=== 3. TEACHER #2 (85.2% OSWORLD): Hcompany/Holo4-27B (4-bit NF4) -> Holo-3.1-0.8B ==="
 python3 -m train.distill_online \
   --student Hcompany/Holo-3.1-0.8B \
   --teacher Hcompany/Holo4-27B \
   --teacher-4bit \
   --mode lora --lora-r 64 --lora-alpha 128 \
   --kl-mode js --alpha-hit 0.65 --temperature 1.5 \
-  --train-jsonl data/train/holo4_multios_6k/train.jsonl \
+  --train-jsonl data/train/holo4_multios_4k/train.jsonl \
   --out-dir "$HOLO4_27B_DIR" \
-  --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 200
+  --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 150
 
 M_27B="$HOLO4_27B_DIR/merged_model"
 
@@ -46,63 +72,35 @@ cp -r runs/evals/sspro200_holo4_08b_from27b "$DRIVE_RUNS/"
 python3 -m harness.eval --model "$M_27B" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split screenspot_pro --allow-test --limit 200 --run-id sspro200_holo4_08b_from27b_reczoom
 cp -r runs/evals/sspro200_holo4_08b_from27b_reczoom "$DRIVE_RUNS/"
 
-echo "=== 3. TEACHER #2: inclusionAI/UI-Venus-2-9B (73.0% ScreenSpot-Pro, BF16) -> Holo-3.1-0.8B ==="
-python3 -m train.distill_online \
-  --student Hcompany/Holo-3.1-0.8B \
-  --teacher inclusionAI/UI-Venus-2-9B \
-  --mode lora --lora-r 64 --lora-alpha 128 \
-  --kl-mode js --alpha-hit 0.65 --temperature 1.5 \
-  --train-jsonl data/train/holo4_multios_6k/train.jsonl \
-  --out-dir "$VENUS_9B_DIR" \
-  --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 200
-
-M_VENUS="$VENUS_9B_DIR/merged_model"
-
-python3 -m harness.eval --model "$M_VENUS" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --limit 200 --run-id sspro200_holo4_08b_fromvenus2
-cp -r runs/evals/sspro200_holo4_08b_fromvenus2 "$DRIVE_RUNS/"
-
-echo "=== 4. TEACHER #3: Hcompany/Holo4-35B-A3B (35B MoE, 4-bit NF4) -> Holo-3.1-0.8B ==="
-python3 -m train.distill_online \
-  --student Hcompany/Holo-3.1-0.8B \
-  --teacher Hcompany/Holo4-35B-A3B \
-  --teacher-4bit \
-  --mode lora --lora-r 64 --lora-alpha 128 \
-  --kl-mode js --alpha-hit 0.65 --temperature 1.5 \
-  --train-jsonl data/train/holo4_multios_6k/train.jsonl \
-  --out-dir "$HOLO4_35B_DIR" \
-  --epochs 1 --lr 2e-5 --grad-accum 8 --save-every 200
-
-M_35B="$HOLO4_35B_DIR/merged_model"
-
-echo "=== 5. TRIPLE-TEACHER MODEL SOUP (0.40 HOLO4-27B + 0.35 VENUS2-9B + 0.15 HOLO4-35B + 0.10 BASE) ==="
+echo "=== 4. MULTI-TEACHER MODEL SOUP (0.45 VENUS2-9B + 0.45 HOLO4-27B + 0.10 BASE) ==="
 python3 -m train.merge_soup \
-  --models "$M_27B" "$M_VENUS" "$M_35B" Hcompany/Holo-3.1-0.8B \
-  --weights 0.40 0.35 0.15 0.10 \
+  --models "$M_VENUS" "$M_27B" Hcompany/Holo-3.1-0.8B \
+  --weights 0.45 0.45 0.10 \
   --out-dir "$SOUP_DIR"
 
-echo "=== 6. FINAL POLISH: GUI-G2 GAUSSIAN GRPO + FULL QWEN3.5 DELTANET/MERGER LORA ==="
+echo "=== 5. FINAL POLISH: CHUNKED GUI-G2 GAUSSIAN GRPO + 2x ZOOM CROPS (ZERO OOM!) ==="
 python3 -m train.grpo \
   --model "$SOUP_DIR" \
-  --train-jsonl data/train/holo4_multios_6k/train.jsonl \
+  --train-jsonl data/train/holo4_multios_4k/train.jsonl \
   --out-dir "$FINAL_GRPO_DIR" \
   --group-size 8 --max-steps 400 --lr 5e-6 --kl-beta 0.05 --zoom-crop-prob 0.45 --save-every 100
 
 FINAL_M="$FINAL_GRPO_DIR/grpo_merged_model"
 
-echo "=== 7. FULL 3-BENCHMARK EVALUATION OF TRIPLE-DISTILLED HOLO4-0.8B ==="
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_holo4_08b_triple
-cp -r runs/evals/devconfirm_holo4_08b_triple "$DRIVE_RUNS/"
+echo "=== 6. OFFICIAL FULL 3-BENCHMARK EVALUATION OF HOLO4-0.8B ==="
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_holo4_08b_final
+cp -r runs/evals/devconfirm_holo4_08b_final "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_triple
-cp -r runs/evals/full_oswg_holo4_08b_triple "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_final
+cp -r runs/evals/full_oswg_holo4_08b_final "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_triple_reczoom
-cp -r runs/evals/full_oswg_holo4_08b_triple_reczoom "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split osworld_g --allow-test --run-id full_oswg_holo4_08b_final_reczoom
+cp -r runs/evals/full_oswg_holo4_08b_final_reczoom "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_triple
-cp -r runs/evals/full_sspro_holo4_08b_triple "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_final
+cp -r runs/evals/full_sspro_holo4_08b_final "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_triple_reczoom
-cp -r runs/evals/full_sspro_holo4_08b_triple_reczoom "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$FINAL_M" --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_holo4_08b_final_reczoom
+cp -r runs/evals/full_sspro_holo4_08b_final_reczoom "$DRIVE_RUNS/"
 
-echo "TRIPLE-TEACHER HOLO4-0.8B COMPLETE!"
+echo "HOLO4-0.8B COMPLETE!"

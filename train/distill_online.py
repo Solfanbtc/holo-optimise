@@ -140,6 +140,8 @@ def train_online_distill(
     )
 
     if mode == "lora":
+        base_student.gradient_checkpointing_enable()
+        base_student.enable_input_require_grads()
         # Target ALL Qwen3.5 linear layers: standard attn + 75% Gated DeltaNet + MLP + Vision PatchMerger!
         lora_cfg = LoraConfig(
             r=lora_r,
