@@ -96,6 +96,12 @@ def default_block_weights(n_models: int) -> dict[str, list[float]]:
     return {b: list(uniform) for b in BLOCKS}
 
 
+def is_qk_projection(name: str) -> bool:
+    """Detect attention Q/K projection tensors for H Company's Holo4 QK-Restore trick."""
+    low = name.lower()
+    return any(tok in low for tok in ("q_proj", "k_proj", "qkv", ".q.", ".k."))
+
+
 def merge_blockwise_ties(
     base_model_id: str,
     candidate_models: list[str],
@@ -105,6 +111,7 @@ def merge_blockwise_ties(
     block_scales: dict[str, float] | None = None,
     density: float = 0.5,
     mode: str = "ties",
+    qk_restore: float = 0.0,
 ) -> Path:
     """Merge `candidate_models` onto `base_model_id` using per-block TIES or linear task arithmetic."""
     import torch
@@ -155,7 +162,9 @@ def merge_blockwise_ties(
         else:
             raise ValueError(f"Unknown merge mode: {mode!r}")
 
-        merged_sd[name] = (base_t.float() + scale * delta).to(base_t.dtype)
+        # H Company Holo4 QK-Restore: damp delta on Q/K projections to preserve base 4K routing!
+        eff_scale = scale * (1.0 - max(0.0, min(1.0, qk_restore))) if (qk_restore > 0.0 and is_qk_projection(name)) else scale
+        merged_sd[name] = (base_t.float() + eff_scale * delta).to(base_t.dtype)
 
     base_model.load_state_dict(merged_sd, strict=True)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -182,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--mode", choices=["ties", "linear"], default="ties")
     parser.add_argument("--density", type=float, default=0.55)
+    parser.add_argument("--qk-restore", type=float, default=0.0, help="H Company Holo4 QK-Restore factor in [0,1] (1.0=exact base Q/K)")
     parser.add_argument("--recipe-json", type=Path, default=None, help="Optional JSON with block_weights & block_scales")
     args = parser.parse_args(argv)
 
@@ -200,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         block_scales=bs,
         density=args.density,
         mode=args.mode,
+        qk_restore=args.qk_restore,
     )
     return 0
 

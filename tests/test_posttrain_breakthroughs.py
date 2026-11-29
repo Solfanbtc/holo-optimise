@@ -15,7 +15,7 @@ from strategies.reddot_verifier import (
     draw_red_reticle,
     select_verified_candidate,
 )
-from train.evolve_merge import classify_param_block, ties_merge_deltas
+from train.evolve_merge import classify_param_block, is_qk_projection, ties_merge_deltas
 from train.grpo import compute_advantages, group_advantages, rloo_advantages
 from train.zoom_writeback import make_surrogate_zoom_crop, trajectory_weight
 
@@ -230,3 +230,12 @@ def test_loopres_identity_init_window_and_gradients() -> None:
     y.pow(2).mean().backward()
     assert core.mixer.mix_gates.grad is not None and core.mixer.mix_gates.grad.abs().sum() > 0
     assert core.mixer.loop_keys.grad is not None and core.mixer.loop_keys.grad.abs().sum() > 0
+
+
+def test_holo4_qk_restore_detection() -> None:
+    assert is_qk_projection("model.language_model.layers.3.self_attn.q_proj.weight")
+    assert is_qk_projection("model.language_model.layers.3.self_attn.k_proj.weight")
+    assert is_qk_projection("model.language_model.layers.2.linear_attn.in_proj_qkv.weight")
+    assert not is_qk_projection("model.language_model.layers.3.self_attn.v_proj.weight")
+    assert not is_qk_projection("model.language_model.layers.3.mlp.gate_proj.weight")
+    assert not is_qk_projection("model.visual.merger.linear_fc1.weight")
