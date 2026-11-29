@@ -1,0 +1,476 @@
+"""Full-Spectrum VLM Distillation Engine (V2):
+1. GUI-SD (arXiv:2605.00642) Positionally-Weighted Coordinate Digit Reverse-KL (10:3:1 on hundreds:tens:ones).
+2. True On-Policy Distillation (TRL GKD / OPSD): student generates its own rollouts on clean images,
+   privileged spotlight teacher scores the student's own trajectory with Reverse-KL (zero exposure bias!).
+3. Hidden-State Cosine Alignment (Qwen3_VL_Distill): lightweight linear projector (discarded at export ->
+   100% drop-in 0.8B!) aligns student's final multimodal hidden states to Holo4-27B / UI-Venus-2-9B.
+4. Full Qwen3.5 LoRA targets (standard attn + 75% Gated DeltaNet + MLP + Vision PatchMerger).
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import random
+from pathlib import Path
+
+from PIL import Image
+
+from harness import data, metrics
+from strategies.adaptive_zoom import _downscale
+from strategies.baseline import SYSTEM_PROMPT
+from train import augment, data_builder
+from train.distill_online import add_visual_spotlight, parse_teacher_forced_coords
+
+
+def digit_position_weights(token_strs: list[str]) -> list[float]:
+    """Assign GUI-SD positional importance weights to coordinate digit tokens.
+
+    In normalized [0, 1000] coordinates (e.g. '{"x":965,"y":61}'):
+    - Hundreds digit error = 100px -> weight 10.0
+    - Tens digit error     = 10px  -> weight 3.0
+    - Ones digit error     = 1px   -> weight 1.0
+    - JSON syntax tokens   -> weight 0.5
+    Normalized so mean weight == 1.0 to keep LR scale stable.
+    """
+    n = len(token_strs)
+    if n == 0:
+        return []
+    weights = [0.5] * n
+    # Find contiguous runs of pure-digit tokens (Qwen3.5 tokenizes digits individually or in small groups).
+    i = 0
+    while i < n:
+        s = token_strs[i].strip()
+        if s.isdigit():
+            j = i
+            while j < n and token_strs[j].strip().isdigit():
+                j += 1
+            run_len = j - i
+            for k in range(run_len):
+                pos_from_right = run_len - 1 - k
+                if pos_from_right >= 2:
+                    weights[i + k] = 10.0
+                elif pos_from_right == 1:
+                    weights[i + k] = 3.0
+                else:
+                    weights[i + k] = 1.0
+            i = j
+        else:
+            i += 1
+    mean_w = sum(weights) / max(len(weights), 1)
+    return [w / max(mean_w, 1e-6) for w in weights]
+
+
+def weighted_opd_loss(
+    student_logits,
+    teacher_logits,
+    labels,
+    token_weights,
+    *,
+    use_ce: bool = True,
+    alpha_kl: float = 0.70,
+    temperature: float = 1.5,
+    kl_mode: str = "reverse_kl",
+):
+    """Positionally-weighted Reverse-KL / JS-KL (+ optional CE) on unmasked coordinate tokens."""
+    import torch
+    import torch.nn.functional as F
+
+    shift_s = student_logits[:, :-1, :].float()
+    shift_t = teacher_logits[:, :-1, :].float()
+    shift_y = labels[:, 1:]
+    mask = shift_y != -100
+
+    s_sel = shift_s[mask]
+    t_sel = shift_t[mask]
+    y_sel = shift_y[mask]
+    n_tok = s_sel.shape[0]
+    if n_tok == 0:
+        zero = shift_s.sum() * 0.0
+        return zero, 0.0, 0.0
+
+    if token_weights is not None and len(token_weights) == n_tok:
+        w = torch.tensor(token_weights, device=s_sel.device, dtype=torch.float32)
+    else:
+        w = torch.ones(n_tok, device=s_sel.device, dtype=torch.float32)
+    w = w / w.sum().clamp_min(1e-6)
+
+    ce_per_tok = F.cross_entropy(s_sel, y_sel, reduction="none")
+    ce_loss = (ce_per_tok * w).sum()
+
+    s_logp = F.log_softmax(s_sel / temperature, dim=-1)
+    t_logp = F.log_softmax(t_sel / temperature, dim=-1)
+    s_prob = s_logp.exp()
+    t_prob = t_logp.exp()
+
+    if kl_mode == "reverse_kl":
+        # Per-token D_KL(student || teacher) = sum_v p_s * (log p_s - log p_t)
+        kl_per_tok = (s_prob * (s_logp - t_logp)).sum(dim=-1) * (temperature ** 2)
+    elif kl_mode == "js":
+        m_prob = (0.5 * (s_prob + t_prob)).clamp_min(1e-8)
+        m_logp = m_prob.log()
+        kl_per_tok = 0.5 * (
+            (s_prob * (s_logp - m_logp)).sum(dim=-1)
+            + (t_prob * (t_logp - m_logp)).sum(dim=-1)
+        ) * (temperature ** 2)
+    else:
+        kl_per_tok = (t_prob * (t_logp - s_logp)).sum(dim=-1) * (temperature ** 2)
+
+    kl_loss = (kl_per_tok * w).sum()
+    if not use_ce:
+        return kl_loss, 0.0, float(kl_loss.item())
+    total = (1.0 - alpha_kl) * ce_loss + alpha_kl * kl_loss
+    return total, float(ce_loss.item()), float(kl_loss.item())
+
+
+def hidden_cosine_loss(student_h, teacher_h, projector):
+    """Align student final multimodal hidden states to teacher hidden states via cosine distance."""
+    import torch.nn.functional as F
+
+    proj_s = projector(student_h.float())
+    t_f = teacher_h.float().detach()
+    cos = F.cosine_similarity(proj_s, t_f, dim=-1)
+    return (1.0 - cos).mean()
+
+
+def _pad_mm_for_completion(p_in: dict, full_ids, prompt_len: int) -> dict:
+    """Build forward dict for Qwen3.5 with mm_token_type_ids zero-padded for generated text tokens."""
+    import torch
+
+    comp_len = full_ids.shape[1] - prompt_len
+    out = {}
+    for k, v in p_in.items():
+        if k in {"input_ids", "attention_mask"}:
+            continue
+        if k == "mm_token_type_ids" and hasattr(v, "shape"):
+            zeros = torch.zeros((v.shape[0], comp_len), dtype=v.dtype, device=v.device)
+            out[k] = torch.cat([v, zeros], dim=1)
+        else:
+            out[k] = v
+    out["input_ids"] = full_ids
+    out["attention_mask"] = torch.ones_like(full_ids)
+    return out
+
+
+def train_opd_v2(
+    train_jsonl: Path,
+    out_dir: Path,
+    *,
+    student_id: str = "Hcompany/Holo-3.1-0.8B",
+    teacher_id: str = "Hcompany/Holo4-27B",
+    teacher_4bit: bool = True,
+    lora_r: int = 64,
+    lora_alpha: int = 128,
+    on_policy_prob: float = 0.50,
+    align_hidden: bool = True,
+    hidden_weight: float = 0.15,
+    kl_mode: str = "reverse_kl",
+    alpha_kl: float = 0.70,
+    temperature: float = 1.5,
+    epochs: int = 1,
+    lr: float = 2e-5,
+    grad_accum: int = 8,
+    max_image_edge: int = 1920,
+    save_every: int = 150,
+    seed: int = 42,
+) -> Path:
+    import torch
+    import torch.nn as nn
+    from peft import LoraConfig, get_peft_model
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    torch.manual_seed(seed)
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    rng = random.Random(seed)
+
+    rows = data.load_jsonl(train_jsonl)
+    if not rows:
+        raise RuntimeError(f"Empty training dataset: {train_jsonl}")
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+
+    processor = AutoProcessor.from_pretrained(student_id)
+    print(f"[opd_v2] Loading privileged teacher: {teacher_id} (4bit={teacher_4bit}) ...", flush=True)
+    if teacher_4bit and device == "cuda":
+        from transformers import BitsAndBytesConfig
+        qcfg = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+        )
+        teacher = AutoModelForImageTextToText.from_pretrained(teacher_id, quantization_config=qcfg, device_map="auto")
+    else:
+        teacher = AutoModelForImageTextToText.from_pretrained(teacher_id, dtype=dtype, device_map="auto" if device == "cuda" else None)
+    teacher.eval()
+    for p in teacher.parameters():
+        p.requires_grad = False
+
+    print(f"[opd_v2] Loading student with full Qwen3.5 DeltaNet + Vision PatchMerger LoRA: {student_id} ...", flush=True)
+    base_student = AutoModelForImageTextToText.from_pretrained(student_id, dtype=dtype, device_map="auto" if device == "cuda" else None)
+    base_student.gradient_checkpointing_enable()
+    base_student.enable_input_require_grads()
+
+    lora_cfg = LoraConfig(
+        r=lora_r,
+        lora_alpha=lora_alpha,
+        lora_dropout=0.05,
+        bias="none",
+        task_type="CAUSAL_LM",
+        target_modules=[
+            "q_proj", "k_proj", "v_proj", "o_proj",
+            "in_proj_qkv", "in_proj_z", "out_proj",
+            "gate_proj", "up_proj", "down_proj",
+            "linear_fc1", "linear_fc2",
+        ],
+    )
+    student = get_peft_model(base_student, lora_cfg)
+    student.print_trainable_parameters()
+
+    # Optional hidden-state projector (discarded at export so student remains 100% drop-in!).
+    projector = None
+    opt_params = list(student.parameters())
+    if align_hidden:
+        d_s = getattr(base_student.config, "hidden_size", None) or base_student.config.text_config.hidden_size
+        d_t = getattr(teacher.config, "hidden_size", None) or teacher.config.text_config.hidden_size
+        projector = nn.Linear(d_s, d_t, bias=False, device=device, dtype=torch.float32)
+        opt_params.extend(projector.parameters())
+        print(f"[opd_v2] Hidden-state alignment enabled: Linear({d_s} -> {d_t}), weight={hidden_weight}", flush=True)
+
+    optimizer = torch.optim.AdamW(opt_params, lr=lr, weight_decay=0.01, fused=(device == "cuda"))
+    total_steps = max(1, (len(rows) * epochs) // grad_accum)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    opt_step = 0
+    micro = 0
+    sum_ce = sum_kl = sum_hid = 0.0
+    on_policy_count = 0
+    teacher_hits = teacher_seen = 0
+    optimizer.zero_grad(set_to_none=True)
+
+    for epoch in range(epochs):
+        rng.shuffle(rows)
+        for idx, row in enumerate(rows):
+            with Image.open(row["image_path"]) as im:
+                orig = im.convert("RGB")
+            bbox = list(row["bbox"])
+            orig, bbox = augment.augment_sample(orig, bbox, rng)
+            ow, oh = orig.size
+            image = _downscale(orig, max_image_edge)
+            t_image = _downscale(add_visual_spotlight(orig, bbox), max_image_edge)
+            target_json = data_builder.format_holo_target(bbox, [ow, oh], style="json")
+
+            def _make_prompt(im_obj):
+                return [
+                    {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "image": im_obj},
+                            {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
+                        ],
+                    },
+                ]
+
+            s_prompt = _make_prompt(image)
+            t_prompt = _make_prompt(t_image)
+
+            do_on_policy = (rng.random() < on_policy_prob)
+            if do_on_policy:
+                # TRUE ON-POLICY GKD / GUI-SD: student generates its OWN coordinates on clean image!
+                on_policy_count += 1
+                s_p_in = processor.apply_chat_template(
+                    s_prompt, enable_thinking=False, tokenize=True,
+                    add_generation_prompt=True, return_dict=True, return_tensors="pt",
+                )
+                t_p_in = processor.apply_chat_template(
+                    t_prompt, enable_thinking=False, tokenize=True,
+                    add_generation_prompt=True, return_dict=True, return_tensors="pt",
+                )
+                s_p_in = {k: v.to(device) if hasattr(v, "to") else v for k, v in s_p_in.items()}
+                t_p_in = {k: v.to(device) if hasattr(v, "to") else v for k, v in t_p_in.items()}
+                prompt_len = int(s_p_in["input_ids"].shape[-1])
+
+                student.eval()
+                with torch.inference_mode():
+                    gen_ids = student.generate(
+                        **s_p_in,
+                        max_new_tokens=16,
+                        do_sample=True,
+                        temperature=0.7,
+                        stop_strings=["}"],
+                        tokenizer=processor.tokenizer,
+                    )
+                student.train()
+                if gen_ids.shape[1] <= prompt_len + 1:
+                    do_on_policy = False
+                else:
+                    s_batch = _pad_mm_for_completion(s_p_in, gen_ids, prompt_len)
+                    # Teacher sees the spotlight image + the student's OWN generated tokens!
+                    t_prompt_len = int(t_p_in["input_ids"].shape[-1])
+                    t_full_ids = torch.cat([t_p_in["input_ids"], gen_ids[:, prompt_len:]], dim=1)
+                    t_batch = _pad_mm_for_completion(t_p_in, t_full_ids, t_prompt_len)
+                    labels = gen_ids.clone()
+                    labels[:, :prompt_len] = -100
+                    comp_tokens = [processor.decode([int(tid)]) for tid in gen_ids[0, prompt_len:]]
+                    tok_weights = digit_position_weights(comp_tokens)
+
+            if not do_on_policy:
+                s_full = s_prompt + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
+                t_full = t_prompt + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
+                s_p_in = processor.apply_chat_template(
+                    s_prompt, enable_thinking=False, tokenize=True,
+                    add_generation_prompt=True, return_dict=True, return_tensors="pt",
+                )
+                s_f_in = processor.apply_chat_template(
+                    s_full, enable_thinking=False, tokenize=True,
+                    add_generation_prompt=False, return_dict=True, return_tensors="pt",
+                )
+                t_f_in = processor.apply_chat_template(
+                    t_full, enable_thinking=False, tokenize=True,
+                    add_generation_prompt=False, return_dict=True, return_tensors="pt",
+                )
+                prompt_len = int(s_p_in["input_ids"].shape[-1])
+                s_batch = {k: v.to(device) if hasattr(v, "to") else v for k, v in s_f_in.items()}
+                t_batch = {k: v.to(device) if hasattr(v, "to") else v for k, v in t_f_in.items()}
+                labels = s_batch["input_ids"].clone()
+                labels[:, :prompt_len] = -100
+                comp_tokens = [processor.decode([int(tid)]) for tid in s_batch["input_ids"][0, prompt_len:]]
+                tok_weights = digit_position_weights(comp_tokens)
+
+            with torch.inference_mode():
+                t_out = teacher(**t_batch, output_hidden_states=align_hidden)
+                t_logits = t_out.logits
+                t_pred_ids = t_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
+                t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
+                tx, ty = parse_teacher_forced_coords(t_text, ow, oh)
+                t_rew = metrics.click_reward(tx, ty, bbox, [ow, oh]) if (tx is not None and ty is not None) else 0.0
+                t_hit = metrics.point_in_bbox(tx, ty, bbox) or (t_rew >= 0.45)
+
+            teacher_seen += 1
+            teacher_hits += int(t_hit)
+
+            student.train()
+            s_out = student(**s_batch, output_hidden_states=align_hidden)
+            s_logits = s_out.logits
+
+            # Align teacher logits to student tail length if prompt lengths differ slightly.
+            comp_len = s_logits.shape[1] - prompt_len
+            if t_logits.shape[1] != s_logits.shape[1]:
+                t_tail = t_logits[:, -(comp_len + 1) :, :]
+                s_tail = s_logits[:, -(comp_len + 1) :, :]
+                y_tail = labels[:, -(comp_len + 1) :]
+                loss, ce_v, kl_v = weighted_opd_loss(
+                    s_tail, t_tail, y_tail, tok_weights,
+                    use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
+                    temperature=temperature, kl_mode=kl_mode,
+                )
+            else:
+                loss, ce_v, kl_v = weighted_opd_loss(
+                    s_logits, t_logits, labels, tok_weights,
+                    use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
+                    temperature=temperature, kl_mode=kl_mode,
+                )
+
+            hid_v = 0.0
+            if align_hidden and projector is not None and t_hit:
+                # Align last-layer hidden states across the coordinate response tokens.
+                s_h = s_out.hidden_states[-1][:, -(comp_len + 1) :, :]
+                t_h = t_out.hidden_states[-1][:, -(comp_len + 1) :, :]
+                h_loss = hidden_cosine_loss(s_h, t_h, projector)
+                loss = loss + hidden_weight * h_loss
+                hid_v = float(h_loss.item())
+
+            (loss / grad_accum).backward()
+            sum_ce += ce_v
+            sum_kl += kl_v
+            sum_hid += hid_v
+            micro += 1
+
+            if micro % grad_accum == 0 or (idx == len(rows) - 1):
+                torch.nn.utils.clip_grad_norm_(opt_params, 1.0)
+                opt_step += 1
+                warmup = max(1, int(0.05 * total_steps))
+                scale = (opt_step / warmup) if opt_step <= warmup else (
+                    0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, (opt_step - warmup) / max(1, total_steps - warmup))))
+                )
+                optimizer.param_groups[0]["lr"] = lr * scale
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+
+                if opt_step % 10 == 0 or opt_step == 1:
+                    print(
+                        f"[opd_v2] ep={epoch+1}/{epochs} step={opt_step}/{total_steps} "
+                        f"ce={sum_ce / max(micro, 1):.4f} kl={sum_kl / max(micro, 1):.4f} "
+                        f"hid={sum_hid / max(micro, 1):.4f} t_hit={teacher_hits / max(teacher_seen, 1)*100:.1f}% "
+                        f"on_pol={on_policy_count}",
+                        flush=True,
+                    )
+                    sum_ce = sum_kl = sum_hid = 0.0
+                    micro = 0
+
+                if opt_step % save_every == 0:
+                    ckpt = out_dir / f"step_{opt_step}"
+                    student.save_pretrained(ckpt)
+                    processor.save_pretrained(ckpt)
+
+    # Discard projector and merge LoRA -> 100% drop-in Holo-3.1-0.8B checkpoint!
+    final_dir = out_dir / "merged_model"
+    merged = student.merge_and_unload()
+    merged.save_pretrained(final_dir)
+    processor.save_pretrained(final_dir)
+    print(f"[opd_v2] Saved final drop-in 0.8B model -> {final_dir}", flush=True)
+    return final_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--train-jsonl", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--student", default="Hcompany/Holo-3.1-0.8B")
+    parser.add_argument("--teacher", default="Hcompany/Holo4-27B")
+    parser.add_argument("--no-4bit", action="store_true")
+    parser.add_argument("--lora-r", type=int, default=64)
+    parser.add_argument("--lora-alpha", type=int, default=128)
+    parser.add_argument("--on-policy-prob", type=float, default=0.50)
+    parser.add_argument("--no-hidden-align", action="store_true")
+    parser.add_argument("--hidden-weight", type=float, default=0.15)
+    parser.add_argument("--kl-mode", choices=["reverse_kl", "js", "forward_kl"], default="reverse_kl")
+    parser.add_argument("--alpha-kl", type=float, default=0.70)
+    parser.add_argument("--temperature", type=float, default=1.5)
+    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--lr", type=float, default=2e-5)
+    parser.add_argument("--grad-accum", type=int, default=8)
+    parser.add_argument("--max-image-edge", type=int, default=1920)
+    parser.add_argument("--save-every", type=int, default=150)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args(argv)
+
+    train_opd_v2(
+        train_jsonl=args.train_jsonl,
+        out_dir=args.out_dir,
+        student_id=args.student,
+        teacher_id=args.teacher,
+        teacher_4bit=not args.no_4bit,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        on_policy_prob=args.on_policy_prob,
+        align_hidden=not args.no_hidden_align,
+        hidden_weight=args.hidden_weight,
+        kl_mode=args.kl_mode,
+        alpha_kl=args.alpha_kl,
+        temperature=args.temperature,
+        epochs=args.epochs,
+        lr=args.lr,
+        grad_accum=args.grad_accum,
+        max_image_edge=args.max_image_edge,
+        save_every=args.save_every,
+        seed=args.seed,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
