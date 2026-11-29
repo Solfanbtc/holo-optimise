@@ -203,33 +203,37 @@ def test_loopres_identity_init_window_and_gradients() -> None:
     from train.loopres_qwen35 import LoopedLayerCore, LoopResMixer
 
     torch.manual_seed(0)
-    mixer = LoopResMixer(hidden_size=16, num_loops=3, window_size=2)
-    h0 = torch.randn(2, 5, 16)
+    mixer = LoopResMixer(hidden_size=16, num_loops=3, window_size=1)
+    p = torch.randn(2, 5, 16)
     h1 = torch.randn(2, 5, 16)
     h2 = torch.randn(2, 5, 16)
+    h3 = torch.randn(2, 5, 16)
 
     # Exact identity at initialization (mix_gates == 0)
-    out0 = mixer([h0, h1], loop_idx=0)
+    out0 = mixer([p, h1], loop_idx=0)
     assert torch.allclose(out0, h1, atol=1e-6)
 
-    # With non-zero gate, strictly obeys residual window_size=2 (h0 outside window has ZERO effect!)
+    # Window W=1 attends to {prelude p, latest W=1 (h2), current (h3)} -> h1 is OUTSIDE window!
     with torch.no_grad():
         mixer.mix_gates.fill_(0.5)
-    out_a = mixer([h0, h1, h2], loop_idx=1)
-    out_b = mixer([h0 * 99.0 + 7.0, h1, h2], loop_idx=1)
+        mixer.loop_queries.fill_(0.3)
+    out_a = mixer([p, h1, h2, h3], loop_idx=2)
+    out_b = mixer([p, h1 * 99.0 + 7.0, h2, h3], loop_idx=2)
     assert torch.allclose(out_a, out_b, atol=1e-6)
 
-    # End-to-end LoopedLayerCore gradient flow to loop_keys and mix_gates
+    # End-to-end LoopedLayerCore gradient flow to loop_keys, loop_queries, and mix_gates
     dummy_layers = [nn.Linear(16, 16), nn.SiLU()]
-    core = LoopedLayerCore(dummy_layers, hidden_size=16, num_loops=2, window_size=2)
+    core = LoopedLayerCore(dummy_layers, hidden_size=16, num_loops=3, window_size=1)
     with torch.no_grad():
         core.mixer.mix_gates.fill_(0.2)
+        core.mixer.loop_queries.fill_(0.1)
     x = torch.randn(2, 4, 16, requires_grad=True)
     y, outs = core(x)
-    assert len(outs) == 2 and y.shape == x.shape
+    assert len(outs) == 3 and y.shape == x.shape
     y.pow(2).mean().backward()
     assert core.mixer.mix_gates.grad is not None and core.mixer.mix_gates.grad.abs().sum() > 0
     assert core.mixer.loop_keys.grad is not None and core.mixer.loop_keys.grad.abs().sum() > 0
+    assert core.mixer.loop_queries.grad is not None and core.mixer.loop_queries.grad.abs().sum() > 0
 
 
 def test_holo4_qk_restore_detection() -> None:
