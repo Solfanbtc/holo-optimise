@@ -21,7 +21,7 @@ from typing import Any
 
 from PIL import Image
 
-from harness import data, eval as eval_mod, metrics, models
+from harness import data, metrics, models
 from strategies.baseline import SYSTEM_PROMPT
 from strategies.trained_zoom import compute_crop_box
 
@@ -164,7 +164,7 @@ def run_fast_eval(
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    split_path = eval_mod.resolve_split_path(split, allow_test=allow_test)
+    split_path = data.resolve_split_path(split, allow_test=allow_test)
     rows = data.load_jsonl(split_path)
     if limit is not None:
         rows = rows[:limit]

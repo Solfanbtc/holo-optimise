@@ -27,7 +27,11 @@ else
 fi
 echo "[gpu2] Detected VRAM=${VRAM_MB} MiB -> BS_PRO=${BS_PRO}, BS_STD=${BS_STD}"
 
-python3 -m harness.data --prepare all --verify
+if [ ! -f data/splits/manifest.json ]; then
+  python3 -m harness.data --prepare all --verify
+else
+  python3 -m harness.data --verify
+fi
 
 echo "=== GPU2 TEST 1: MODEL SOUP (58.5%) + OPTIMIZED RECURSIVE ZOOM (SS-PRO n=200) ==="
 python3 -m harness.eval_fast \
