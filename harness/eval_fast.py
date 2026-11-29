@@ -31,6 +31,11 @@ from strategies.reddot_verifier import (
     score_reticle_crops_batch,
     select_verified_candidate,
 )
+from strategies.reground_arbiter import (
+    cluster_candidates_weighted,
+    make_reground_patch,
+    score_reground_candidate,
+)
 from strategies.trained_zoom import compute_crop_box
 
 REPO = Path(__file__).resolve().parent.parent
@@ -245,9 +250,12 @@ def run_fast_eval(
             passes = [1] * len(batch_rows)
             raws = list(t1)
 
-            if mode in {"recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament"}:
+            if mode in {"recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament", "recursive_zoom_reground"}:
                 cand_lists: list[list[tuple[float, float]]] = [
                     [(x, y)] if (x is not None and y is not None) else [] for x, y in p1_xy
+                ]
+                staged_cands: list[list[tuple[float, float, int]]] = [
+                    [(x, y, 0)] if (x is not None and y is not None) else [] for x, y in p1_xy
                 ]
                 # Pass 2: 0.50x crop upscaled 2.0x (skip ultra-confident Pass 1 clicks!)
                 p2_indices = [
@@ -288,6 +296,7 @@ def run_fast_eval(
                             final_xy[i] = (fx, fy)
                             final_lp[i] = lp2[k]
                             cand_lists[i].append((fx, fy))
+                            staged_cands[i].append((fx, fy, 1))
                             # Early stop if Pass 2 is already confident OR converged tightly with Pass 1!
                             converged = math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) <= 0.012 * diag
                             if not converged and lp2[k] < p2_threshold:
@@ -295,23 +304,21 @@ def run_fast_eval(
                         else:
                             p3_indices.append(i)
 
-                # Pass 3: 0.25x tight crop upscaled 2.5x (+ optional shifted 0.35x@2.2x in tournament mode!)
+                # Pass 3: 0.25x tight crop upscaled 2.5x (+ shifted 0.35x@2.2x in tournament/reground modes!)
                 if p3_indices:
-                    p3_specs: list[tuple[int, Image.Image, tuple[int, int, int, int], int, int, str]] = []
+                    p3_specs: list[tuple[int, int, Image.Image, tuple[int, int, int, int], int, int, str]] = []
                     for i in p3_indices:
                         cx, cy = final_xy[i]
-                        if mode == "recursive_zoom_tournament":
-                            # View A: shifted 0.35x@2.2x breaks 32x32 ViT patch aliasing while keeping label context
+                        if mode in {"recursive_zoom_tournament", "recursive_zoom_reground"}:
                             up_m, box_m, cw_m, ch_m = _make_upscaled_crop(images[i], cx + 16.0, cy + 16.0, 0.35, 2.2)
-                            p3_specs.append((i, up_m, box_m, cw_m, ch_m, instrs[i]))
-                        # View B: tight 0.25x@2.5x micro-icon super-resolution
+                            p3_specs.append((i, 2, up_m, box_m, cw_m, ch_m, instrs[i]))
                         up_t, box_t, cw_t, ch_t = _make_upscaled_crop(images[i], cx, cy, 0.25, 2.5)
-                        p3_specs.append((i, up_t, box_t, cw_t, ch_t, instrs[i]))
+                        p3_specs.append((i, 3, up_t, box_t, cw_t, ch_t, instrs[i]))
 
                     t3, lp3, in3, out3, ms3 = _batched_generate(
-                        model, processor, [s[1] for s in p3_specs], [s[5] for s in p3_specs], device
+                        model, processor, [s[2] for s in p3_specs], [s[6] for s in p3_specs], device
                     )
-                    for k, (i, _, box, cw, ch, _) in enumerate(p3_specs):
+                    for k, (i, stg, _, box, cw, ch, _) in enumerate(p3_specs):
                         bx1, by1, _, _ = box
                         w, h = images[i].size
                         lx, ly = models.parse_coordinates(t3[k], cw, ch)
@@ -332,6 +339,49 @@ def run_fast_eval(
                             final_xy[i] = (fx3, fy3)
                             final_lp[i] = lp3[k]
                             cand_lists[i].append((fx3, fy3))
+                            staged_cands[i].append((fx3, fy3, stg))
+
+                # Native In-Distribution Self-Consistency Re-Grounding Arbiter
+                if mode == "recursive_zoom_reground":
+                    rg_patches: list[Image.Image] = []
+                    rg_instrs: list[str] = []
+                    rg_meta: list[tuple[int, tuple[int, int, int, int], float, float, float]] = []
+                    rg_spans: list[tuple[int, int, int]] = []
+                    for i, scands in enumerate(staged_cands):
+                        wclusters = cluster_candidates_weighted(scands, images[i].size, radius_frac=0.015)
+                        if not wclusters:
+                            continue
+                        if len(wclusters) == 1:
+                            final_xy[i] = wclusters[0][0]
+                            continue
+                        # Magnification-weighted decisive consensus (>= 4.4 weight, e.g. P2+P3 or P3_mid+P3_tight)
+                        by_w = sorted(wclusters, key=lambda c: (c[1], c[2]), reverse=True)
+                        if by_w[0][1] >= 4.4 and by_w[0][1] > by_w[1][1] + 1.0:
+                            final_xy[i] = by_w[0][0]
+                            continue
+                        s0 = len(rg_patches)
+                        # Verify top-3 distinct clusters via native re-grounding
+                        for (cx, cy), w_tot, _ in by_w[:3]:
+                            patch, box, erx, ery = make_reground_patch(images[i], cx, cy, patch_size=384, upscale=1.5)
+                            rg_patches.append(patch)
+                            rg_instrs.append(instrs[i])
+                            rg_meta.append((i, box, erx, ery, w_tot))
+                        rg_spans.append((i, s0, len(rg_patches)))
+                    if rg_patches:
+                        t_rg, lp_rg, in_rg, out_rg, ms_rg = _batched_generate(model, processor, rg_patches, rg_instrs, device)
+                        for i, s0, s1 in rg_spans:
+                            best_sc = -1e18
+                            best_xy = final_xy[i]
+                            for k in range(s0, s1):
+                                _, box, erx, ery, w_tot = rg_meta[k]
+                                sc, ref_xy = score_reground_candidate(t_rg[k], lp_rg[k], box, erx, ery, w_tot)
+                                tot_in[i] += in_rg[k]
+                                tot_out[i] += out_rg[k]
+                                tot_ms[i] += ms_rg
+                                if sc > best_sc:
+                                    best_sc = sc
+                                    best_xy = ref_xy
+                            final_xy[i] = best_xy
 
                 # Consensus clustering + batched 1-token Red-Dot Self-Verifier arbitration
                 if mode in {"recursive_zoom_verified", "recursive_zoom_tournament"}:
@@ -421,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", default="dev_confirm")
     parser.add_argument(
         "--mode",
-        choices=["baseline", "recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament"],
+        choices=["baseline", "recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament", "recursive_zoom_reground"],
         default="baseline",
     )
     parser.add_argument("--batch-size", type=int, default=8)

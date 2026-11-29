@@ -142,3 +142,91 @@ def test_anatomical_block_classification_and_ties_merge() -> None:
     assert math.isclose(float(merged[0]), 2.0, abs_tol=1e-5)
     assert math.isclose(float(merged[2]), -3.0, abs_tol=1e-5)
     assert float(merged[1]) == 0.0
+
+
+def test_reground_arbiter_weighted_clusters_and_micro_refinement() -> None:
+    from strategies.reground_arbiter import (
+        cluster_candidates_weighted,
+        make_reground_patch,
+        score_reground_candidate,
+    )
+
+    # Pass 1 (w=1.0) + Pass 2 (w=2.0) at (200, 200) -> total 3.0; Pass 3 mid+tight (2.4+2.8=5.2) at (600, 600)
+    scands = [(200.0, 200.0, 0), (205.0, 202.0, 1), (600.0, 600.0, 2), (604.0, 601.0, 3)]
+    wclusters = cluster_candidates_weighted(scands, (1920, 1080), radius_frac=0.015)
+    assert len(wclusters) == 2
+    by_w = sorted(wclusters, key=lambda c: c[1], reverse=True)
+    # Deeper magnified cluster (5.2) decisively outweighs blurry P1+P2 (3.0)!
+    assert math.isclose(by_w[0][1], 5.2, abs_tol=1e-6)
+    assert abs(by_w[0][0][0] - 602.0) < 5.0
+
+    im = Image.new("RGB", (1920, 1080), (15, 15, 15))
+    patch, box, erx, ery = make_reground_patch(im, 600.0, 400.0, patch_size=384, upscale=1.5)
+    assert patch.size == (576, 576)
+    assert math.isclose(erx, 0.5, abs_tol=1e-3)
+
+    # Dead-center re-click with high logprob beats drifted low-logprob re-click AND refines sub-pixel
+    sc_good, ref_good = score_reground_candidate('{"x": 520, "y": 490}', -0.05, box, erx, ery, 2.8)
+    sc_bad, ref_bad = score_reground_candidate('{"x": 120, "y": 890}', -0.90, box, erx, ery, 2.8)
+    assert sc_good > sc_bad + 0.8
+    # Micro-refinement shifted slightly toward +2% of patch width (~+3.8 px)
+    assert 601.0 < ref_good[0] < 608.0
+    # Large drift (>8% patch) does NOT move orig_x
+    assert math.isclose(ref_bad[0], 600.0, abs_tol=1e-3)
+
+
+def test_dataspace_mle_merge_specialist_pools(tmp_path) -> None:
+    from harness import data
+    from train.dataspace_mle import merge_specialist_pools
+
+    p1 = tmp_path / "holo27b.jsonl"
+    p2 = tmp_path / "venus2.jsonl"
+    data.write_jsonl(p1, [
+        {"id": f"a{i}", "image_path": "img.png", "instruction": "click", "deep_xy": [10, 20], "deep_norm": [50, 100]}
+        for i in range(10)
+    ])
+    data.write_jsonl(p2, [
+        {"id": f"b{i}", "image_path": "img.png", "instruction": "click", "deep_xy": [30, 40], "deep_norm": [150, 200]}
+        for i in range(8)
+    ])
+    out = tmp_path / "merged.jsonl"
+    counts = merge_specialist_pools([f"holo27b={p1}:4", f"venus2={p2}:3"], out, seed=42)
+    assert counts == {"holo27b": 4, "venus2": 3}
+    merged = data.load_jsonl(out)
+    assert len(merged) == 7
+    assert {r["specialist"] for r in merged} == {"holo27b", "venus2"}
+
+
+def test_loopres_identity_init_window_and_gradients() -> None:
+    import torch
+    import torch.nn as nn
+    from train.loopres_qwen35 import LoopedLayerCore, LoopResMixer
+
+    torch.manual_seed(0)
+    mixer = LoopResMixer(hidden_size=16, num_loops=3, window_size=2)
+    h0 = torch.randn(2, 5, 16)
+    h1 = torch.randn(2, 5, 16)
+    h2 = torch.randn(2, 5, 16)
+
+    # Exact identity at initialization (mix_gates == 0)
+    out0 = mixer([h0, h1], loop_idx=0)
+    assert torch.allclose(out0, h1, atol=1e-6)
+
+    # With non-zero gate, strictly obeys residual window_size=2 (h0 outside window has ZERO effect!)
+    with torch.no_grad():
+        mixer.mix_gates.fill_(0.5)
+    out_a = mixer([h0, h1, h2], loop_idx=1)
+    out_b = mixer([h0 * 99.0 + 7.0, h1, h2], loop_idx=1)
+    assert torch.allclose(out_a, out_b, atol=1e-6)
+
+    # End-to-end LoopedLayerCore gradient flow to loop_keys and mix_gates
+    dummy_layers = [nn.Linear(16, 16), nn.SiLU()]
+    core = LoopedLayerCore(dummy_layers, hidden_size=16, num_loops=2, window_size=2)
+    with torch.no_grad():
+        core.mixer.mix_gates.fill_(0.2)
+    x = torch.randn(2, 4, 16, requires_grad=True)
+    y, outs = core(x)
+    assert len(outs) == 2 and y.shape == x.shape
+    y.pow(2).mean().backward()
+    assert core.mixer.mix_gates.grad is not None and core.mixer.mix_gates.grad.abs().sum() > 0
+    assert core.mixer.loop_keys.grad is not None and core.mixer.loop_keys.grad.abs().sum() > 0
