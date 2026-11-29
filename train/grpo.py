@@ -107,6 +107,32 @@ def group_advantages(rewards: list[float]) -> list[float]:
     return [float((r - mean) / (std + 1e-6)) for r in rewards]
 
 
+def rloo_advantages(rewards: list[float]) -> list[float]:
+    """REINFORCE Leave-One-Out (RLOO / Look Back, arXiv:2611.29259) unbiased advantage.
+
+    Computes A_i = r_i - mean_{j != i}(r_j) without dividing by group std.
+    Eliminates GRPO's difficulty bias and gradient spikes on low-variance continuous
+    GUI-G2 Gaussian reward groups while remaining strictly unbiased.
+    """
+    n = len(rewards)
+    if n < 2:
+        return [0.0] * n
+    arr = np.asarray(rewards, dtype=np.float64)
+    if float(arr.max() - arr.min()) < 1e-6:
+        return [0.0] * n
+    total = float(arr.sum())
+    return [float(r - (total - r) / (n - 1)) for r in rewards]
+
+
+def compute_advantages(rewards: list[float], mode: str = "rloo") -> list[float]:
+    """Dispatch between unbiased RLOO (default) and std-normalized GRPO advantages."""
+    if mode == "rloo":
+        return rloo_advantages(rewards)
+    if mode == "grpo":
+        return group_advantages(rewards)
+    raise ValueError(f"Unknown advantage mode: {mode!r}")
+
+
 def train_grpo(
     train_jsonl: Path,
     out_dir: Path,
@@ -121,6 +147,7 @@ def train_grpo(
     lora_alpha: int = 64,
     max_image_edge: int = 1920,
     zoom_crop_prob: float = 0.45,
+    advantage_mode: str = "rloo",
     save_every: int = 100,
     merge_and_save: bool = True,
     seed: int = 42,
@@ -228,7 +255,7 @@ def train_grpo(
             for i in range(group_size)
         ]
         rewards = [grpo_reward(t, step_bbox, step_img_size) for t in texts]
-        advs = group_advantages(rewards)
+        advs = compute_advantages(rewards, mode=advantage_mode)
         mean_rewards.append(float(np.mean(rewards)))
 
         if all(a == 0.0 for a in advs):
@@ -336,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lora-alpha", type=int, default=64)
     parser.add_argument("--max-image-edge", type=int, default=1920)
     parser.add_argument("--zoom-crop-prob", type=float, default=0.45)
+    parser.add_argument("--advantage-mode", choices=["rloo", "grpo"], default="rloo")
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--no-merge", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -354,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         lora_alpha=args.lora_alpha,
         max_image_edge=args.max_image_edge,
         zoom_crop_prob=args.zoom_crop_prob,
+        advantage_mode=args.advantage_mode,
         save_every=args.save_every,
         merge_and_save=not args.no_merge,
         seed=args.seed,

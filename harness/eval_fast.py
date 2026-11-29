@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -23,6 +24,12 @@ from PIL import Image
 
 from harness import data, metrics, models
 from strategies.baseline import SYSTEM_PROMPT
+from strategies.reddot_verifier import (
+    candidates_disagree,
+    draw_red_reticle,
+    score_reticle_crops_batch,
+    select_verified_candidate,
+)
 from strategies.trained_zoom import compute_crop_box
 
 REPO = Path(__file__).resolve().parent.parent
@@ -160,6 +167,7 @@ def run_fast_eval(
     mode: str = "baseline",
     batch_size: int = 8,
     limit: int | None = None,
+    seed: int = 42,
     allow_test: bool = False,
     run_id: str | None = None,
     gpu_hourly_usd: float = 0.45,
@@ -169,8 +177,10 @@ def run_fast_eval(
 
     split_path = data.resolve_split_path(split, allow_test=allow_test)
     rows = data.load_jsonl(split_path)
-    if limit is not None:
-        rows = rows[:limit]
+    if limit is not None and limit < len(rows):
+        rng = random.Random(seed)
+        indices = sorted(rng.sample(range(len(rows)), limit))
+        rows = [rows[i] for i in indices]
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
@@ -207,7 +217,10 @@ def run_fast_eval(
             passes = [1] * len(batch_rows)
             raws = list(t1)
 
-            if mode == "recursive_zoom":
+            if mode in {"recursive_zoom", "recursive_zoom_verified"}:
+                cand_lists: list[list[tuple[float, float]]] = [
+                    [(x, y)] if (x is not None and y is not None) else [] for x, y in p1_xy
+                ]
                 # Pass 2: 0.50x crop upscaled 2.0x (batched for all valid Pass 1 points)
                 p2_indices = [i for i, (x, y) in enumerate(p1_xy) if x is not None and y is not None]
                 p2_crops, p2_boxes, p2_dims, p2_instrs = [], [], [], []
@@ -243,6 +256,7 @@ def run_fast_eval(
                             fy = max(0.0, min(float(h - 1), by1 + ly))
                             final_xy[i] = (fx, fy)
                             final_lp[i] = lp2[k]
+                            cand_lists[i].append((fx, fy))
                             # Early stop if Pass 1 and Pass 2 already converged tightly!
                             if math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) > 0.012 * diag:
                                 p3_indices.append(i)
@@ -277,8 +291,40 @@ def run_fast_eval(
                             and lp3[k] >= final_lp[i] - 0.35
                         )
                         if valid_p3:
-                            final_xy[i] = (max(0.0, min(float(w - 1), bx1 + lx)), max(0.0, min(float(h - 1), by1 + ly)))
+                            fx3 = max(0.0, min(float(w - 1), bx1 + lx))
+                            fy3 = max(0.0, min(float(h - 1), by1 + ly))
+                            final_xy[i] = (fx3, fy3)
                             final_lp[i] = lp3[k]
+                            cand_lists[i].append((fx3, fy3))
+
+                # Optional batched 1-token Red-Dot Self-Verifier on pass disagreements
+                if mode == "recursive_zoom_verified":
+                    v_crops: list[Image.Image] = []
+                    v_instrs: list[str] = []
+                    v_spans: list[tuple[int, list[tuple[float, float]], int, int]] = []
+                    for i, cands in enumerate(cand_lists):
+                        distinct: list[tuple[float, float]] = []
+                        for c in cands:
+                            if not any(
+                                not candidates_disagree(c, prev, images[i].size, min_diag_frac=0.015)
+                                for prev in distinct
+                            ):
+                                distinct.append(c)
+                        if len(distinct) >= 2:
+                            s0 = len(v_crops)
+                            for cx, cy in distinct:
+                                v_crops.append(draw_red_reticle(images[i], cx, cy, patch_size=384))
+                                v_instrs.append(instrs[i])
+                            v_spans.append((i, distinct, s0, len(v_crops)))
+                    if v_crops:
+                        t_v0 = time.perf_counter()
+                        v_scores = score_reticle_crops_batch(model, processor, v_crops, v_instrs, device)
+                        v_ms = (time.perf_counter() - t_v0) * 1000.0
+                        per_verified_ms = v_ms / max(len(v_spans), 1)
+                        for i, distinct, s0, s1 in v_spans:
+                            win = select_verified_candidate(distinct, v_scores[s0:s1], zoom_prior=0.15)
+                            final_xy[i] = distinct[win]
+                            tot_ms[i] += per_verified_ms
 
             ts = datetime.now(timezone.utc).isoformat()
             for i, row in enumerate(batch_rows):
@@ -329,9 +375,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="Hcompany/Holo-3.1-0.8B")
     parser.add_argument("--split", default="dev_confirm")
-    parser.add_argument("--mode", choices=["baseline", "recursive_zoom"], default="baseline")
+    parser.add_argument("--mode", choices=["baseline", "recursive_zoom", "recursive_zoom_verified"], default="baseline")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--allow-test", action="store_true")
     parser.add_argument("--run-id", default=None)
     args = parser.parse_args(argv)
@@ -341,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         mode=args.mode,
         batch_size=args.batch_size,
         limit=args.limit,
+        seed=args.seed,
         allow_test=args.allow_test,
         run_id=args.run_id,
     )
