@@ -24,13 +24,13 @@ python3 -m harness.eval \
   --run-id sspro200_08b_upscaled_zoom
 cp -r runs/evals/sspro200_08b_upscaled_zoom "$DRIVE_RUNS/"
 
-echo "=== PROBE 2 (3 MIN): 2x-UPSCALED ALWAYS ZOOM ON INTACT HOLO-3.1-0.8B ==="
+echo "=== PROBE 2 (3 MIN): RECURSIVE 2x->2.5x SUPER-RES ZOOM ON INTACT HOLO-3.1-0.8B ==="
 python3 -m harness.eval \
   --model Hcompany/Holo-3.1-0.8B \
-  --strategy strategies.upscaled_zoom:UpscaledZoomAlwaysStrategy \
+  --strategy strategies.upscaled_zoom:RecursiveUpscaledZoomStrategy \
   --split screenspot_pro --allow-test --limit 200 \
-  --run-id sspro200_08b_upscaled_zoom_always
-cp -r runs/evals/sspro200_08b_upscaled_zoom_always "$DRIVE_RUNS/"
+  --run-id sspro200_08b_recursive_zoom
+cp -r runs/evals/sspro200_08b_recursive_zoom "$DRIVE_RUNS/"
 
 echo "=== PROBE 3 (3 MIN): FREE MODEL SOUP (0.5 WAVE1_CLEAN + 0.5 BASE) ==="
 python3 -m train.merge_soup \

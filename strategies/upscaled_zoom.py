@@ -33,7 +33,7 @@ class UpscaledZoomStrategy(Strategy):
         confidence_threshold: float = -0.15,
         crop_ratio: float = 0.45,
         upscale_factor: float = 2.0,
-        max_upscaled_edge: int = 1920,
+        max_upscaled_edge: int = 3456,
         always_zoom: bool = False,
     ) -> None:
         self.confidence_threshold = confidence_threshold
@@ -134,3 +134,108 @@ class UpscaledZoomAlwaysStrategy(UpscaledZoomStrategy):
 
     def __init__(self) -> None:
         super().__init__(always_zoom=True)
+
+
+class RecursiveUpscaledZoomStrategy(Strategy):
+    """3-stage coarse-to-fine super-resolution zoom (1.0x -> 0.50x@2x -> 0.25x@2.5x).
+
+    Confidence-gated at every stage:
+    - Confident pass 1 exits immediately (1 pass, fast).
+    - Uncertain pass 1 zooms to 0.50x crop (85%+ oracle containment!) upscaled 2.0x.
+    - If pass 2 is STILL uncertain, zooms to 0.25x tight crop upscaled 2.5x.
+    """
+
+    name = "recursive_upscaled_zoom"
+
+    def __init__(
+        self,
+        p1_threshold: float = -0.15,
+        p2_threshold: float = -0.12,
+        max_upscaled_edge: int = 3456,
+    ) -> None:
+        self.p1_threshold = p1_threshold
+        self.p2_threshold = p2_threshold
+        self.max_upscaled_edge = max_upscaled_edge
+
+    def _zoom_pass(
+        self,
+        image: Image.Image,
+        cx: float,
+        cy: float,
+        crop_ratio: float,
+        upscale_factor: float,
+        instruction: str,
+        model: Any,
+    ) -> tuple[float | None, float | None, float, Any, tuple[int, int, int, int]]:
+        w, h = image.size
+        bx1, by1, bx2, by2 = compute_crop_box(cx, cy, w, h, crop_ratio=crop_ratio)
+        crop = image.crop((bx1, by1, bx2, by2))
+        cw, ch = crop.size
+        scale = min(upscale_factor, self.max_upscaled_edge / max(cw, ch, 1))
+        up_crop = (
+            crop.resize((max(32, int(round(cw * scale))), max(32, int(round(ch * scale)))), Image.Resampling.LANCZOS)
+            if scale > 1.05
+            else crop
+        )
+        out = model.generate(
+            image=up_crop,
+            user_prompt=f"Locate the UI element for: {instruction}",
+            system_prompt=SYSTEM_PROMPT,
+            max_new_tokens=20,
+            temperature=0.0,
+            return_confidence=True,
+        )
+        lx, ly = parse_coordinates(out.text, cw, ch)
+        lp = out.mean_logprob if out.mean_logprob is not None else -0.5
+        if lx is None or ly is None or lx < 0.02 * cw or lx > 0.98 * cw or ly < 0.02 * ch or ly > 0.98 * ch:
+            return None, None, lp, out, (bx1, by1, bx2, by2)
+        return max(0.0, min(float(w - 1), bx1 + lx)), max(0.0, min(float(h - 1), by1 + ly)), lp, out, (bx1, by1, bx2, by2)
+
+    def predict(self, image: Image.Image, instruction: str, model: Any) -> Prediction:
+        w, h = image.size
+        out1 = model.generate(
+            image=image,
+            user_prompt=f"Locate the UI element for: {instruction}",
+            system_prompt=SYSTEM_PROMPT,
+            max_new_tokens=20,
+            temperature=0.0,
+            return_confidence=True,
+        )
+        x1, y1 = parse_coordinates(out1.text, w, h)
+        lp1 = out1.mean_logprob if out1.mean_logprob is not None else -0.5
+        tot_in, tot_out, tot_ms = out1.input_tokens, out1.output_tokens, out1.latency_ms
+        raws = [out1.text]
+
+        if x1 is None or y1 is None or lp1 >= self.p1_threshold:
+            return Prediction(
+                x=x1, y=y1, confidence=math.exp(max(-8.0, min(0.0, lp1))) if x1 is not None else 0.0,
+                raw_output=out1.text, input_tokens=tot_in, output_tokens=tot_out,
+                passes=1, meta={"latency_ms": tot_ms, "stage": 1, "lp1": lp1},
+            )
+
+        x2, y2, lp2, out2, _ = self._zoom_pass(image, x1, y1, 0.50, 2.0, instruction, model)
+        tot_in += out2.input_tokens
+        tot_out += out2.output_tokens
+        tot_ms += out2.latency_ms
+        raws.append(out2.text)
+
+        cur_x, cur_y, cur_lp = (x2, y2, lp2) if (x2 is not None and lp2 >= lp1 - 0.35) else (x1, y1, lp1)
+        if cur_lp >= self.p2_threshold:
+            return Prediction(
+                x=cur_x, y=cur_y, confidence=math.exp(max(-8.0, min(0.0, cur_lp))),
+                raw_output=" | ".join(raws), input_tokens=tot_in, output_tokens=tot_out,
+                passes=2, meta={"latency_ms": tot_ms, "stage": 2, "lp1": lp1, "lp2": lp2},
+            )
+
+        x3, y3, lp3, out3, _ = self._zoom_pass(image, cur_x, cur_y, 0.25, 2.5, instruction, model)
+        tot_in += out3.input_tokens
+        tot_out += out3.output_tokens
+        tot_ms += out3.latency_ms
+        raws.append(out3.text)
+
+        final_x, final_y, final_lp = (x3, y3, lp3) if (x3 is not None and lp3 >= cur_lp - 0.35) else (cur_x, cur_y, cur_lp)
+        return Prediction(
+            x=final_x, y=final_y, confidence=math.exp(max(-8.0, min(0.0, final_lp))),
+            raw_output=" | ".join(raws), input_tokens=tot_in, output_tokens=tot_out,
+            passes=3, meta={"latency_ms": tot_ms, "stage": 3, "lp1": lp1, "lp2": lp2, "lp3": lp3},
+        )
