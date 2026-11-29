@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# GPU #3 Turbo Pipeline (A100 / H100 — self-bootstrapping from Drive tarball):
-#   Stage 1 (~4 min):  Forensic A/B proof — DeltaNet size-bucketing + Pass-1/2 early-stop +
-#                      Multi-Crop Tournament + 1-token Red-Dot Self-Verifier on Base 0.8B
-#   Stage 2 (~30 min): Zoom Write-Back (Learning from Recurrence + Compositional Harnesses)
-#                      collect 2000 verified 3-pass trajectories -> dual-role write-back into 1-pass!
-#   Stage 3 (~55 min): Full-Spectrum V2 OPD (GUI-SD 10:3:1 + True On-Policy GKD + Hidden-State Alignment)
-#                      Teacher #3 Hcompany/Holo4-35B-A3B MoE (auto-fallback to Holo4-27B if MoE 4bit OOMs)
+# GPU #3 Turbo Pipeline (A100-80GB — self-bootstrapping from Drive tarball):
+#   Stage 1 (~4 min):  Anatomical Block-Wise TIES Merge (Holo4-27B + UI-Venus-2-9B) +
+#                      Forensic A/B proof (DeltaNet fix + Multi-Crop Tournament + Red-Dot Verifier)
+#   Stage 2 (~25 min): Zoom Write-Back (Learning from Recurrence + Compositional Harnesses)
+#                      on top of Anatomical TIES -> 1-pass & tournament evals!
+#   Stage 3 (~50 min): Full-Spectrum V2 OPD (GUI-SD 10:3:1 + True On-Policy GKD + Hidden-State Align)
+#                      Teacher #3 Hcompany/Holo4-35B-A3B MoE (auto-fallback Holo4-27B)
 set -euo pipefail
 
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -32,10 +32,26 @@ else
 fi
 echo "[gpu3] Detected VRAM=${VRAM_MB} MiB -> BS_PRO=${BS_PRO}, BS_STD=${BS_STD}"
 
-if [ ! -f data/splits/manifest.json ]; then
+if [ ! -f data/splits/test/osworld_g.jsonl ] || [ ! -f data/splits/test/screenspot_pro.jsonl ] || [ ! -d data/images ]; then
+  echo "[gpu3] Preparing benchmark datasets (ScreenSpot-v2, OSWorld-G, ScreenSpot-Pro)..."
   python3 -m harness.data --prepare all --verify
 else
   python3 -m harness.data --verify
+fi
+
+# Build Anatomical Block-Wise TIES Merge from BOTH distilled super-teachers on Drive!
+VENUS="${CKPTS}/holo4_08b_from_venus2_9b/merged_model"
+HOLO27="${CKPTS}/holo4_08b_from_holo4_27b/merged_model"
+TIES_OUT="${CKPTS}/holo4_08b_ties_v1"
+START_MODEL="Hcompany/Holo-3.1-0.8B"
+if [[ -d "${VENUS}" && -d "${HOLO27}" ]]; then
+  echo "=== [GPU3 / STAGE 0] Anatomical Block-Wise TIES Merge (UI-Venus-2-9B + Holo4-27B) ==="
+  python3 -m train.evolve_merge \
+    --base Hcompany/Holo-3.1-0.8B \
+    --models "${VENUS}" "${HOLO27}" \
+    --mode ties --density 0.55 \
+    --out-dir "${TIES_OUT}"
+  START_MODEL="${TIES_OUT}"
 fi
 
 echo "=== [GPU3 / STAGE 1] Forensic DeltaNet Fix + Multi-Crop Tournament + Red-Dot Verifier ==="
@@ -56,6 +72,16 @@ python3 -m harness.eval_fast \
   --run-id sspro200_seed42_08b_tournament
 cp -r runs/evals/sspro200_seed42_08b_tournament "${DRIVE_RUNS}/"
 
+if [[ "${START_MODEL}" != "Hcompany/Holo-3.1-0.8B" ]]; then
+  echo "=== [GPU3 / STAGE 1B] Evaluating Anatomical TIES (Holo4-27B + UI-Venus-2-9B) ==="
+  python3 -m harness.eval_fast --model "${START_MODEL}" --split dev_confirm --mode baseline --batch-size "${BS_STD}" --run-id devconfirm_holo4_ties_1pass
+  python3 -m harness.eval_fast --model "${START_MODEL}" --split osworld_g --allow-test --mode baseline --batch-size "${BS_STD}" --run-id full_oswg_holo4_ties_1pass
+  python3 -m harness.eval_fast --model "${START_MODEL}" --split osworld_g --allow-test --mode recursive_zoom_tournament --batch-size "${BS_STD}" --run-id full_oswg_holo4_ties_tournament
+  python3 -m harness.eval_fast --model "${START_MODEL}" --split screenspot_pro --allow-test --limit 200 --seed 42 --mode baseline --batch-size "${BS_PRO}" --run-id sspro200_seed42_holo4_ties_1pass
+  python3 -m harness.eval_fast --model "${START_MODEL}" --split screenspot_pro --allow-test --limit 200 --seed 42 --mode recursive_zoom_tournament --batch-size "${BS_PRO}" --run-id sspro200_seed42_holo4_ties_tournament
+  cp -r runs/evals/*holo4_ties* "${DRIVE_RUNS}/"
+fi
+
 # Build clean desktop training mix (ShowUI + OS-Atlas Linux + macOS + dev_search replay, SHA-256 verified)
 TRAIN_DIR="data/train/holo4_gpu3_mix"
 TRAIN_MIX="${TRAIN_DIR}/train.jsonl"
@@ -74,15 +100,15 @@ WB_OUT="${CKPTS}/holo4_08b_writeback_r1"
 python3 -m train.zoom_writeback collect \
   --input-jsonl "${TRAIN_MIX}" \
   --out-jsonl "${WB_TRAJS}" \
-  --model Hcompany/Holo-3.1-0.8B \
+  --model "${START_MODEL}" \
   --batch-size "${BS_STD}" \
   --limit 2000 --verify --seed 42
 
 python3 -m train.zoom_writeback train \
   --trajs-jsonl "${WB_TRAJS}" \
   --out-dir "${WB_OUT}" \
-  --model Hcompany/Holo-3.1-0.8B \
-  --max-steps 400 --grad-accum 8 --lr 1.5e-5 --kl-beta 0.03 --surrogate-crop-prob 0.35
+  --model "${START_MODEL}" \
+  --max-steps 400 --grad-accum 8 --lr 1.2e-5 --kl-beta 0.03 --surrogate-crop-prob 0.35
 
 WB_MERGED="${WB_OUT}/merged_model"
 python3 -m harness.eval_fast --model "${WB_MERGED}" --split dev_confirm --mode baseline --batch-size "${BS_STD}" --run-id devconfirm_08b_writeback_1pass

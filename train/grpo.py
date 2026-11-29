@@ -172,6 +172,10 @@ def train_grpo(
         dtype=dtype,
         device_map="auto" if device == "cuda" else None,
     )
+    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if device == "cuda" else 0.0
+    if device == "cuda" and vram_gb < 32.0:
+        base_model.gradient_checkpointing_enable()
+        base_model.enable_input_require_grads()
     lora_cfg = LoraConfig(
         r=lora_r,
         lora_alpha=lora_alpha,
@@ -272,7 +276,7 @@ def train_grpo(
         pad_id = processor.tokenizer.pad_token_id
         w_diff = difficulty_weight(step_bbox, step_img_size)
         n_active = len(active_idx)
-        mb_size = 2
+        mb_size = 1 if (device == "cuda" and vram_gb < 32.0) else 2
         total_loss = 0.0
 
         for start in range(0, n_active, mb_size):
