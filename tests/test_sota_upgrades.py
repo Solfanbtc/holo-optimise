@@ -103,3 +103,16 @@ def test_normalize_raw_bbox_handles_showui_01_floats():
     assert px == [772, 2016, 3188, 2066]
     # Already-pixel bbox stays untouched
     assert normalize_raw_bbox([100, 200, 140, 240], 1920, 1080) == [100, 200, 140, 240]
+
+
+def test_upscaled_zoom_strategy_maps_2x_crop_coordinates():
+    from strategies.upscaled_zoom import UpscaledZoomAlwaysStrategy
+
+    im = Image.new("RGB", (2000, 1000), (15, 15, 20))
+    model = DummyHoloModel()
+    strat = UpscaledZoomAlwaysStrategy()
+    pred = strat.predict(im, "click small tool icon", model)
+    assert pred.passes == 2
+    assert pred.x is not None and pred.y is not None
+    assert 980.0 <= pred.x <= 1020.0
+    assert 480.0 <= pred.y <= 520.0

@@ -18,6 +18,7 @@ from PIL import Image
 from harness import data, metrics, models
 from strategies.adaptive_zoom import _downscale
 from strategies.baseline import SYSTEM_PROMPT
+from train import augment
 
 
 def difficulty_weight(bbox: list[int], img_size: list[int]) -> float:
@@ -119,6 +120,7 @@ def train_grpo(
     lora_r: int = 32,
     lora_alpha: int = 64,
     max_image_edge: int = 1920,
+    zoom_crop_prob: float = 0.45,
     save_every: int = 100,
     merge_and_save: bool = True,
     seed: int = 42,
@@ -164,7 +166,21 @@ def train_grpo(
             rng.shuffle(rows)
 
         with Image.open(row["image_path"]) as im:
-            image = _downscale(im.convert("RGB"), max_image_edge)
+            raw_im = im.convert("RGB")
+        step_bbox = list(row["bbox"])
+        if zoom_crop_prob > 0.0 and rng.random() < zoom_crop_prob:
+            raw_im, step_bbox = augment.synthetic_zoom_crop(raw_im, step_bbox, rng, min_scale=0.38, max_scale=0.55)
+            # 2.0x Lanczos upscale (capped at max_image_edge) matching UpscaledZoomStrategy at inference!
+            cw, ch = raw_im.size
+            up_scale = min(2.0, max_image_edge / max(cw, ch, 1))
+            if up_scale > 1.05:
+                image = raw_im.resize((int(round(cw * up_scale)), int(round(ch * up_scale))), Image.Resampling.LANCZOS)
+            else:
+                image = raw_im
+            step_img_size = [cw, ch]
+        else:
+            image = _downscale(raw_im, max_image_edge)
+            step_img_size = list(row["img_size"])
 
         messages = [
             {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
@@ -206,7 +222,7 @@ def train_grpo(
             processor.decode(seqs[i, prompt_len:], skip_special_tokens=True).strip()
             for i in range(group_size)
         ]
-        rewards = [grpo_reward(t, row["bbox"], row["img_size"]) for t in texts]
+        rewards = [grpo_reward(t, step_bbox, step_img_size) for t in texts]
         advs = group_advantages(rewards)
         mean_rewards.append(float(np.mean(rewards)))
 
@@ -261,7 +277,7 @@ def train_grpo(
         lp_per_seq = (tok_lp * comp_mask).sum(dim=-1) / 16.0
         adv_tensor = torch.tensor([advs[i] for i in active_idx], device=device, dtype=torch.float32)
 
-        w_diff = difficulty_weight(row["bbox"], row["img_size"])
+        w_diff = difficulty_weight(step_bbox, step_img_size)
         pg_loss = (w_diff * (-(adv_tensor * lp_per_seq) + kl_beta * kl_per_seq)).mean()
         pg_loss.backward()
         total_loss = float(pg_loss.item())
@@ -309,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lora-r", type=int, default=32)
     parser.add_argument("--lora-alpha", type=int, default=64)
     parser.add_argument("--max-image-edge", type=int, default=1920)
+    parser.add_argument("--zoom-crop-prob", type=float, default=0.45)
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--no-merge", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -326,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         lora_r=args.lora_r,
         lora_alpha=args.lora_alpha,
         max_image_edge=args.max_image_edge,
+        zoom_crop_prob=args.zoom_crop_prob,
         save_every=args.save_every,
         merge_and_save=not args.no_merge,
         seed=args.seed,

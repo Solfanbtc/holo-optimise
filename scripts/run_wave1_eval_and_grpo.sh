@@ -10,86 +10,77 @@ export PYTHONPATH=/content/holo-optimise
 export HF_XET_HIGH_PERFORMANCE=1
 
 DRIVE_RUNS="/content/drive/MyDrive/holo-optimise-runs"
-WAVE1_DIR="$DRIVE_RUNS/checkpoints/holo08b_wave1_clean"
-WAVE2_DIR="$DRIVE_RUNS/checkpoints/holo08b_wave2_grpo_clean"
-SOUP_DIR="$DRIVE_RUNS/checkpoints/holo08b_wave2_soup"
+WAVE1_CLEAN="$DRIVE_RUNS/checkpoints/holo08b_wave1_clean/merged_model"
+SOUP_W1_DIR="$DRIVE_RUNS/checkpoints/holo08b_soup_w1_base"
+GRPO_INTACT_DIR="$DRIVE_RUNS/checkpoints/holo08b_grpo_intact_multios"
 
 python3 -m harness.data --prepare all --verify
 
-echo "=== 1. BUILD CLEAN SHOWUI-DESKTOP (FIXED [0,1]->PIXEL BBOXES) ==="
+echo "=== PROBE 1 (3 MIN): 2x-UPSCALED CONFIDENCE-GATED ZOOM ON INTACT HOLO-3.1-0.8B ==="
+python3 -m harness.eval \
+  --model Hcompany/Holo-3.1-0.8B \
+  --strategy strategies.upscaled_zoom:UpscaledZoomStrategy \
+  --split screenspot_pro --allow-test --limit 200 \
+  --run-id sspro200_08b_upscaled_zoom
+cp -r runs/evals/sspro200_08b_upscaled_zoom "$DRIVE_RUNS/"
+
+echo "=== PROBE 2 (3 MIN): 2x-UPSCALED ALWAYS ZOOM ON INTACT HOLO-3.1-0.8B ==="
+python3 -m harness.eval \
+  --model Hcompany/Holo-3.1-0.8B \
+  --strategy strategies.upscaled_zoom:UpscaledZoomAlwaysStrategy \
+  --split screenspot_pro --allow-test --limit 200 \
+  --run-id sspro200_08b_upscaled_zoom_always
+cp -r runs/evals/sspro200_08b_upscaled_zoom_always "$DRIVE_RUNS/"
+
+echo "=== PROBE 3 (3 MIN): FREE MODEL SOUP (0.5 WAVE1_CLEAN + 0.5 BASE) ==="
+python3 -m train.merge_soup \
+  --models "$WAVE1_CLEAN" Hcompany/Holo-3.1-0.8B \
+  --weights 0.5 0.5 \
+  --out-dir "$SOUP_W1_DIR"
+
+python3 -m harness.eval \
+  --model "$SOUP_W1_DIR" \
+  --strategy strategies.baseline:BaselineStrategy \
+  --split screenspot_pro --allow-test --limit 200 \
+  --run-id sspro200_08b_soup_w1_base
+cp -r runs/evals/sspro200_08b_soup_w1_base "$DRIVE_RUNS/"
+
+echo "=== STAGE 4 (5 MIN): BUILD MULTI-OS CLEAN DATASET (OS-ATLAS LINUX + SHOWUI TINY) ==="
 python3 -m train.data_builder \
-  --out-dir data/train/wave1_clean \
-  --max-samples 2500 \
-  --max-area-ratio 0.01 \
+  --out-dir data/train/multios_grpo \
+  --max-samples 1000 \
+  --os-atlas-linux 1500 \
+  --max-area-ratio 0.008 \
   --min-width 1280
 
-echo "=== SANITY CHECK FIRST 3 SAMPLES (MUST BE REAL PIXEL BBOXES) ==="
-head -n 3 data/train/wave1_clean/train.jsonl
-
-echo "=== 2. CLEAN WAVE 1 FULL-FT (ViT + LLM + HUZZLEWORLD ZOOM CROP + ANTI-GRID) ==="
-python3 -m train.sft_lora \
-  --mode full \
-  --model Hcompany/Holo-3.1-0.8B \
-  --train-jsonl data/train/wave1_clean/train.jsonl \
-  --out-dir "$WAVE1_DIR" \
-  --epochs 2 \
-  --lr 1.5e-5 \
-  --vit-lr 3e-6 \
-  --grad-accum 8 \
-  --max-image-edge 1920 \
-  --save-every 200
-
-WAVE1_MODEL="$WAVE1_DIR/merged_model"
-
-echo "=== 3. EVAL CLEAN WAVE 1 ON ALL 3 BENCHMARKS ==="
-python3 -m harness.eval --model "$WAVE1_MODEL" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_08b_wave1_clean
-cp -r runs/evals/devconfirm_08b_wave1_clean "$DRIVE_RUNS/"
-
-python3 -m harness.eval --model "$WAVE1_MODEL" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_08b_wave1_clean
-cp -r runs/evals/full_oswg_08b_wave1_clean "$DRIVE_RUNS/"
-
-python3 -m harness.eval --model "$WAVE1_MODEL" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --run-id full_sspro_08b_wave1_clean
-cp -r runs/evals/full_sspro_08b_wave1_clean "$DRIVE_RUNS/"
-
-python3 -m harness.eval --model "$WAVE1_MODEL" --strategy strategies.trained_zoom:TrainedZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_08b_wave1_clean_zoom
-cp -r runs/evals/full_sspro_08b_wave1_clean_zoom "$DRIVE_RUNS/"
-
-echo "=== 4. WAVE 2 GUI-G2 ADAPTIVE GAUSSIAN GRPO (FIXED QWEN3.5 ROPE) ==="
+echo "=== STAGE 5 (25 MIN): PURE GUI-G2 GRPO ON INTACT HOLO-3.1-0.8B (KL-ANCHORED + 2x ZOOM CROPS) ==="
 python3 -m train.grpo \
-  --model "$WAVE1_MODEL" \
-  --train-jsonl data/train/wave1_clean/train.jsonl \
-  --out-dir "$WAVE2_DIR" \
+  --model Hcompany/Holo-3.1-0.8B \
+  --train-jsonl data/train/multios_grpo/train.jsonl \
+  --out-dir "$GRPO_INTACT_DIR" \
   --group-size 8 \
   --max-steps 400 \
   --lr 5e-6 \
-  --kl-beta 0.04 \
+  --kl-beta 0.05 \
+  --zoom-crop-prob 0.45 \
   --save-every 100
 
-WAVE2_MODEL="$WAVE2_DIR/grpo_merged_model"
+GRPO_MODEL="$GRPO_INTACT_DIR/grpo_merged_model"
 
-echo "=== 5. EVAL WAVE 2 GRPO ON ALL 3 BENCHMARKS + TRAINED ZOOM ==="
-python3 -m harness.eval --model "$WAVE2_MODEL" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_08b_wave2_clean
-cp -r runs/evals/devconfirm_08b_wave2_clean "$DRIVE_RUNS/"
+echo "=== STAGE 6: EVAL GRPO INTACT MULTI-OS ON ALL 3 BENCHMARKS (1-PASS & 2x-UPSCALED ZOOM) ==="
+python3 -m harness.eval --model "$GRPO_MODEL" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_08b_grpo_intact
+cp -r runs/evals/devconfirm_08b_grpo_intact "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$WAVE2_MODEL" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_08b_wave2_clean
-cp -r runs/evals/full_oswg_08b_wave2_clean "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$GRPO_MODEL" --strategy strategies.baseline:BaselineStrategy --split osworld_g --allow-test --run-id full_oswg_08b_grpo_intact
+cp -r runs/evals/full_oswg_08b_grpo_intact "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$WAVE2_MODEL" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --run-id full_sspro_08b_wave2_clean
-cp -r runs/evals/full_sspro_08b_wave2_clean "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$GRPO_MODEL" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --limit 200 --run-id sspro200_08b_grpo_intact
+cp -r runs/evals/sspro200_08b_grpo_intact "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$WAVE2_MODEL" --strategy strategies.trained_zoom:TrainedZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_08b_wave2_clean_zoom
-cp -r runs/evals/full_sspro_08b_wave2_clean_zoom "$DRIVE_RUNS/"
+python3 -m harness.eval --model "$GRPO_MODEL" --strategy strategies.upscaled_zoom:UpscaledZoomStrategy --split screenspot_pro --allow-test --limit 200 --run-id sspro200_08b_grpo_intact_zoom
+cp -r runs/evals/sspro200_08b_grpo_intact_zoom "$DRIVE_RUNS/"
 
-echo "=== 6. MODEL SOUP (0.65 WAVE2 + 0.35 BASE) & EVAL ==="
-python3 -m train.merge_soup \
-  --models "$WAVE2_MODEL" Hcompany/Holo-3.1-0.8B \
-  --weights 0.65 0.35 \
-  --out-dir "$SOUP_DIR"
+python3 -m harness.eval --model "$GRPO_MODEL" --strategy strategies.upscaled_zoom:UpscaledZoomStrategy --split screenspot_pro --allow-test --run-id full_sspro_08b_grpo_intact_zoom
+cp -r runs/evals/full_sspro_08b_grpo_intact_zoom "$DRIVE_RUNS/"
 
-python3 -m harness.eval --model "$SOUP_DIR" --strategy strategies.baseline:BaselineStrategy --split dev_confirm --run-id devconfirm_08b_wave2_soup
-cp -r runs/evals/devconfirm_08b_wave2_soup "$DRIVE_RUNS/"
-
-python3 -m harness.eval --model "$SOUP_DIR" --strategy strategies.baseline:BaselineStrategy --split screenspot_pro --allow-test --run-id full_sspro_08b_wave2_soup
-cp -r runs/evals/full_sspro_08b_wave2_soup "$DRIVE_RUNS/"
-
-echo "ALL CLEAN WAVE 1 + WAVE 2 + SOUP DONE!"
+echo "EXPLOSION PIPELINE COMPLETE!"
