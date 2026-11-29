@@ -8,11 +8,14 @@ import random
 import numpy as np
 from PIL import Image
 
+from harness.eval_fast import bucket_rows_by_size
 from strategies.reddot_verifier import (
     candidates_disagree,
+    cluster_candidates,
     draw_red_reticle,
     select_verified_candidate,
 )
+from train.evolve_merge import classify_param_block, ties_merge_deltas
 from train.grpo import compute_advantages, group_advantages, rloo_advantages
 from train.zoom_writeback import make_surrogate_zoom_crop, trajectory_weight
 
@@ -94,3 +97,48 @@ def test_surrogate_zoom_crop_keeps_target_inside_and_normalized() -> None:
             assert 100 <= nx <= 900
         if 200 < target[1] < 1240:
             assert 100 <= ny <= 900
+
+
+def test_cluster_candidates_merges_close_votes_and_separates_disagreements() -> None:
+    # 3 points near (500, 500) + 1 outlier at (900, 500) on 1920x1080
+    cands = [(500.0, 500.0), (508.0, 504.0), (900.0, 500.0), (504.0, 502.0)]
+    clusters = cluster_candidates(cands, (1920, 1080), radius_frac=0.015)
+    assert len(clusters) == 2
+    votes = sorted([c[1] for c in clusters], reverse=True)
+    assert votes == [3, 1]
+
+
+def test_bucket_rows_by_size_groups_same_resolutions_and_preserves_all_items() -> None:
+    rows = [
+        {"id": "a", "img_size": [1920, 1080]},
+        {"id": "b", "img_size": [2560, 1600]},
+        {"id": "c", "img_size": [1920, 1080]},
+        {"id": "d", "img_size": [2560, 1600]},
+        {"id": "e", "img_size": [1920, 1080]},
+    ]
+    batches = bucket_rows_by_size(rows, batch_size=2)
+    # Every batch must contain only a single resolution
+    for batch in batches:
+        sizes = {tuple(r["img_size"]) for _, r in batch}
+        assert len(sizes) == 1
+    seen = sorted(idx for batch in batches for idx, _ in batch)
+    assert seen == [0, 1, 2, 3, 4]
+
+
+def test_anatomical_block_classification_and_ties_merge() -> None:
+    import torch
+
+    assert classify_param_block("model.visual.blocks.5.attn.qkv.weight") == "vision_vit"
+    assert classify_param_block("model.visual.merger.linear_fc1.weight") == "vision_merger"
+    assert classify_param_block("model.language_model.layers.3.linear_attn.in_proj_qkv.weight") == "llm_early"
+    assert classify_param_block("model.language_model.layers.19.mlp.down_proj.weight") == "llm_late"
+    assert classify_param_block("lm_head.weight") == "lm_head"
+
+    # Two models agree on +2.0 at index 0, one noisy model opposes with -0.5 -> TIES elects positive and ignores -0.5!
+    d1 = torch.tensor([2.0, -0.01, -3.0, 0.02])
+    d2 = torch.tensor([2.0, 0.01, -3.0, -0.01])
+    d3 = torch.tensor([-0.5, 0.0, 0.2, 0.0])
+    merged = ties_merge_deltas([d1, d2, d3], [1.0, 1.0, 1.0], density=0.5)
+    assert math.isclose(float(merged[0]), 2.0, abs_tol=1e-5)
+    assert math.isclose(float(merged[2]), -3.0, abs_tol=1e-5)
+    assert float(merged[1]) == 0.0

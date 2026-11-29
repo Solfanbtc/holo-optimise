@@ -204,6 +204,44 @@ def candidates_disagree(
     return dist > min_diag_frac * diag
 
 
+def cluster_candidates(
+    candidates: list[tuple[float, float]],
+    img_size: tuple[int, int],
+    *,
+    radius_frac: float = 0.015,
+) -> list[tuple[tuple[float, float], int, int]]:
+    """Cluster nearby multi-scale candidate clicks into consensus centroids.
+
+    Returns a list of `(centroid_xy, vote_count, max_stage_index)` sorted by
+    `max_stage_index` ascending (so deeper zoom clusters keep their relative order).
+    """
+    diag = max(math.hypot(img_size[0], img_size[1]), 1.0)
+    radius = radius_frac * diag
+    clusters: list[list[tuple[float, float, int]]] = []
+    for idx, (cx, cy) in enumerate(candidates):
+        placed = False
+        for cl in clusters:
+            mean_x = sum(p[0] for p in cl) / len(cl)
+            mean_y = sum(p[1] for p in cl) / len(cl)
+            if math.hypot(cx - mean_x, cy - mean_y) <= radius:
+                cl.append((cx, cy, idx))
+                placed = True
+                break
+        if not placed:
+            clusters.append([(cx, cy, idx)])
+
+    result: list[tuple[tuple[float, float], int, int]] = []
+    for cl in clusters:
+        # Weight deeper zoom passes slightly higher inside a consensus cluster
+        weights = [1.0 + 0.35 * p[2] for p in cl]
+        w_sum = sum(weights)
+        wx = sum(p[0] * w for p, w in zip(cl, weights)) / w_sum
+        wy = sum(p[1] * w for p, w in zip(cl, weights)) / w_sum
+        result.append(((wx, wy), len(cl), max(p[2] for p in cl)))
+    result.sort(key=lambda item: item[2])
+    return result
+
+
 class VerifiedRecursiveZoomStrategy(RecursiveUpscaledZoomStrategy):
     """RecursiveUpscaledZoom + 1-token Red-Dot Self-Verifier on pass disagreements."""
 

@@ -26,6 +26,7 @@ from harness import data, metrics, models
 from strategies.baseline import SYSTEM_PROMPT
 from strategies.reddot_verifier import (
     candidates_disagree,
+    cluster_candidates,
     draw_red_reticle,
     score_reticle_crops_batch,
     select_verified_candidate,
@@ -160,6 +161,20 @@ def _make_upscaled_crop(
     return up_crop, (bx1, by1, bx2, by2), cw, ch
 
 
+def bucket_rows_by_size(rows: list[dict[str, Any]], batch_size: int) -> list[list[tuple[int, dict[str, Any]]]]:
+    """Group rows by exact screenshot resolution so batched Qwen3.5 GatedDeltaNet has minimal left-padding."""
+    buckets: dict[tuple[int, int], list[tuple[int, dict[str, Any]]]] = {}
+    for orig_idx, row in enumerate(rows):
+        sz = row.get("img_size") or [0, 0]
+        key = (int(sz[0]), int(sz[1]))
+        buckets.setdefault(key, []).append((orig_idx, row))
+    batches: list[list[tuple[int, dict[str, Any]]]] = []
+    for items in buckets.values():
+        for start in range(0, len(items), batch_size):
+            batches.append(items[start : start + batch_size])
+    return batches
+
+
 def run_fast_eval(
     model_id: str,
     split: str,
@@ -168,6 +183,8 @@ def run_fast_eval(
     batch_size: int = 8,
     limit: int | None = None,
     seed: int = 42,
+    p1_threshold: float = -0.08,
+    p2_threshold: float = -0.12,
     allow_test: bool = False,
     run_id: str | None = None,
     gpu_hourly_usd: float = 0.45,
@@ -197,17 +214,28 @@ def run_fast_eval(
     run_id = run_id or f"fast_{split}_{mode}_{int(time.time())}"
     out_dir = REPO / "runs" / "evals" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    predictions: list[dict[str, Any]] = []
+    indexed_predictions: list[tuple[int, dict[str, Any]]] = []
+    batches = bucket_rows_by_size(rows, batch_size)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for start in range(0, len(rows), batch_size):
-            batch_rows = rows[start : start + batch_size]
+        done_count = 0
+        for batch_pairs in batches:
+            batch_orig_idx = [p[0] for p in batch_pairs]
+            batch_rows = [p[1] for p in batch_pairs]
             images = list(pool.map(lambda r: _load_rgb(REPO / r["image_path"]), batch_rows))
             instrs = [r["instruction"] for r in batch_rows]
 
-            # Pass 1 (batched across batch_size images simultaneously!)
+            # Pass 1 (resolution-bucketed batch -> near-zero left-padding for Qwen3.5 DeltaNet!)
             t1, lp1, in1, out1, ms1 = _batched_generate(model, processor, images, instrs, device)
             p1_xy = [models.parse_coordinates(txt, im.size[0], im.size[1]) for txt, im in zip(t1, images)]
+
+            # Zero-padding single-item rescue for any rare batched parse failure
+            for i, (px, py) in enumerate(p1_xy):
+                if px is None or py is None:
+                    rt, rlp, rin, rout, rms = _batched_generate(model, processor, [images[i]], [instrs[i]], device)
+                    rx, ry = models.parse_coordinates(rt[0], images[i].size[0], images[i].size[1])
+                    if rx is not None and ry is not None:
+                        t1[i], lp1[i], in1[i], out1[i], p1_xy[i] = rt[0], rlp[0], rin[0], rout[0], (rx, ry)
 
             final_xy = list(p1_xy)
             final_lp = list(lp1)
@@ -217,12 +245,15 @@ def run_fast_eval(
             passes = [1] * len(batch_rows)
             raws = list(t1)
 
-            if mode in {"recursive_zoom", "recursive_zoom_verified"}:
+            if mode in {"recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament"}:
                 cand_lists: list[list[tuple[float, float]]] = [
                     [(x, y)] if (x is not None and y is not None) else [] for x, y in p1_xy
                 ]
-                # Pass 2: 0.50x crop upscaled 2.0x (batched for all valid Pass 1 points)
-                p2_indices = [i for i, (x, y) in enumerate(p1_xy) if x is not None and y is not None]
+                # Pass 2: 0.50x crop upscaled 2.0x (skip ultra-confident Pass 1 clicks!)
+                p2_indices = [
+                    i for i, (x, y) in enumerate(p1_xy)
+                    if x is not None and y is not None and lp1[i] < p1_threshold
+                ]
                 p2_crops, p2_boxes, p2_dims, p2_instrs = [], [], [], []
                 for i in p2_indices:
                     up, box, cw, ch = _make_upscaled_crop(images[i], p1_xy[i][0], p1_xy[i][1], 0.50, 2.0)
@@ -257,26 +288,31 @@ def run_fast_eval(
                             final_xy[i] = (fx, fy)
                             final_lp[i] = lp2[k]
                             cand_lists[i].append((fx, fy))
-                            # Early stop if Pass 1 and Pass 2 already converged tightly!
-                            if math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) > 0.012 * diag:
+                            # Early stop if Pass 2 is already confident OR converged tightly with Pass 1!
+                            converged = math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) <= 0.012 * diag
+                            if not converged and lp2[k] < p2_threshold:
                                 p3_indices.append(i)
                         else:
                             p3_indices.append(i)
 
-                # Pass 3: 0.25x tight crop upscaled 2.5x (only for non-converged items!)
+                # Pass 3: 0.25x tight crop upscaled 2.5x (+ optional shifted 0.35x@2.2x in tournament mode!)
                 if p3_indices:
-                    p3_crops, p3_boxes, p3_dims, p3_instrs = [], [], [], []
+                    p3_specs: list[tuple[int, Image.Image, tuple[int, int, int, int], int, int, str]] = []
                     for i in p3_indices:
                         cx, cy = final_xy[i]
-                        up, box, cw, ch = _make_upscaled_crop(images[i], cx, cy, 0.25, 2.5)
-                        p3_crops.append(up)
-                        p3_boxes.append(box)
-                        p3_dims.append((cw, ch))
-                        p3_instrs.append(instrs[i])
-                    t3, lp3, in3, out3, ms3 = _batched_generate(model, processor, p3_crops, p3_instrs, device)
-                    for k, i in enumerate(p3_indices):
-                        cw, ch = p3_dims[k]
-                        bx1, by1, _, _ = p3_boxes[k]
+                        if mode == "recursive_zoom_tournament":
+                            # View A: shifted 0.35x@2.2x breaks 32x32 ViT patch aliasing while keeping label context
+                            up_m, box_m, cw_m, ch_m = _make_upscaled_crop(images[i], cx + 16.0, cy + 16.0, 0.35, 2.2)
+                            p3_specs.append((i, up_m, box_m, cw_m, ch_m, instrs[i]))
+                        # View B: tight 0.25x@2.5x micro-icon super-resolution
+                        up_t, box_t, cw_t, ch_t = _make_upscaled_crop(images[i], cx, cy, 0.25, 2.5)
+                        p3_specs.append((i, up_t, box_t, cw_t, ch_t, instrs[i]))
+
+                    t3, lp3, in3, out3, ms3 = _batched_generate(
+                        model, processor, [s[1] for s in p3_specs], [s[5] for s in p3_specs], device
+                    )
+                    for k, (i, _, box, cw, ch, _) in enumerate(p3_specs):
+                        bx1, by1, _, _ = box
                         w, h = images[i].size
                         lx, ly = models.parse_coordinates(t3[k], cw, ch)
                         tot_in[i] += in3[k]
@@ -297,25 +333,29 @@ def run_fast_eval(
                             final_lp[i] = lp3[k]
                             cand_lists[i].append((fx3, fy3))
 
-                # Optional batched 1-token Red-Dot Self-Verifier on pass disagreements
-                if mode == "recursive_zoom_verified":
+                # Consensus clustering + batched 1-token Red-Dot Self-Verifier arbitration
+                if mode in {"recursive_zoom_verified", "recursive_zoom_tournament"}:
                     v_crops: list[Image.Image] = []
                     v_instrs: list[str] = []
                     v_spans: list[tuple[int, list[tuple[float, float]], int, int]] = []
                     for i, cands in enumerate(cand_lists):
-                        distinct: list[tuple[float, float]] = []
-                        for c in cands:
-                            if not any(
-                                not candidates_disagree(c, prev, images[i].size, min_diag_frac=0.015)
-                                for prev in distinct
-                            ):
-                                distinct.append(c)
-                        if len(distinct) >= 2:
-                            s0 = len(v_crops)
-                            for cx, cy in distinct:
-                                v_crops.append(draw_red_reticle(images[i], cx, cy, patch_size=384))
-                                v_instrs.append(instrs[i])
-                            v_spans.append((i, distinct, s0, len(v_crops)))
+                        clusters = cluster_candidates(cands, images[i].size, radius_frac=0.015)
+                        if not clusters:
+                            continue
+                        if len(clusters) == 1:
+                            final_xy[i] = clusters[0][0]
+                            continue
+                        # In tournament mode, a clear majority cluster (>=2 votes and strictly ahead) wins immediately!
+                        votes_sorted = sorted(clusters, key=lambda c: (c[1], c[2]), reverse=True)
+                        if mode == "recursive_zoom_tournament" and votes_sorted[0][1] >= 2 and votes_sorted[0][1] > votes_sorted[1][1]:
+                            final_xy[i] = votes_sorted[0][0]
+                            continue
+                        distinct = [c[0] for c in clusters]
+                        s0 = len(v_crops)
+                        for cx, cy in distinct:
+                            v_crops.append(draw_red_reticle(images[i], cx, cy, patch_size=384))
+                            v_instrs.append(instrs[i])
+                        v_spans.append((i, distinct, s0, len(v_crops)))
                     if v_crops:
                         t_v0 = time.perf_counter()
                         v_scores = score_reticle_crops_batch(model, processor, v_crops, v_instrs, device)
@@ -331,7 +371,7 @@ def run_fast_eval(
                 px, py = final_xy[i]
                 hit = metrics.point_in_bbox(px, py, row["bbox"])
                 rew = metrics.click_reward(px, py, row["bbox"], row["img_size"])
-                predictions.append({
+                indexed_predictions.append((batch_orig_idx[i], {
                     "id": row["id"],
                     "source": row["source"],
                     "platform": row["platform"],
@@ -351,10 +391,14 @@ def run_fast_eval(
                     "passes": passes[i],
                     "raw_output": raws[i],
                     "timestamp": ts,
-                })
-            if (start + len(batch_rows)) % max(batch_size * 4, 32) == 0 or (start + len(batch_rows)) >= len(rows):
-                acc_so_far = sum(1 for p in predictions if p["hit"]) / len(predictions)
-                print(f"[eval_fast] {len(predictions)}/{len(rows)} acc={acc_so_far*100:.2f}% ms/img={tot_ms[0]:.0f}", flush=True)
+                }))
+            done_count += len(batch_rows)
+            if done_count % max(batch_size * 4, 32) < batch_size or done_count >= len(rows):
+                acc_so_far = sum(1 for _, p in indexed_predictions if p["hit"]) / len(indexed_predictions)
+                print(f"[eval_fast] {len(indexed_predictions)}/{len(rows)} acc={acc_so_far*100:.2f}% ms/img={tot_ms[0]:.0f}", flush=True)
+
+    indexed_predictions.sort(key=lambda pair: pair[0])
+    predictions = [p for _, p in indexed_predictions]
 
     data.write_jsonl(out_dir / "predictions.jsonl", predictions)
     summary = metrics.compute_report(predictions, gpu_hourly_usd=gpu_hourly_usd)
@@ -375,10 +419,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="Hcompany/Holo-3.1-0.8B")
     parser.add_argument("--split", default="dev_confirm")
-    parser.add_argument("--mode", choices=["baseline", "recursive_zoom", "recursive_zoom_verified"], default="baseline")
+    parser.add_argument(
+        "--mode",
+        choices=["baseline", "recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament"],
+        default="baseline",
+    )
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--p1-threshold", type=float, default=-0.08)
+    parser.add_argument("--p2-threshold", type=float, default=-0.12)
     parser.add_argument("--allow-test", action="store_true")
     parser.add_argument("--run-id", default=None)
     args = parser.parse_args(argv)
@@ -389,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
         batch_size=args.batch_size,
         limit=args.limit,
         seed=args.seed,
+        p1_threshold=args.p1_threshold,
+        p2_threshold=args.p2_threshold,
         allow_test=args.allow_test,
         run_id=args.run_id,
     )
