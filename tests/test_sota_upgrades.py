@@ -136,3 +136,14 @@ def test_parse_teacher_forced_coords_handles_cross_family_prefix():
     assert x == 500.0 and y == 250.0
     x2, y2 = parse_teacher_forced_coords('x: 209 y: 971', 3360, 2100)
     assert x2 is not None and abs(x2 - 702.24) < 1.0
+
+
+def test_add_visual_spotlight_keeps_target_bright_and_dims_background():
+    import numpy as np
+    from train.distill_online import add_visual_spotlight
+
+    im = Image.new("RGB", (400, 400), (200, 200, 200))
+    spot = add_visual_spotlight(im, [180, 180, 220, 220], dim_factor=0.7)
+    arr = np.asarray(spot)
+    assert arr[200, 200, 0] > 195  # center of target stays bright
+    assert arr[10, 10, 0] < 150    # distant background is dimmed

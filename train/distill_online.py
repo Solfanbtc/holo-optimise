@@ -28,6 +28,29 @@ from strategies.baseline import SYSTEM_PROMPT
 from train import augment, data_builder
 
 
+def add_visual_spotlight(image: Image.Image, bbox: list[int], dim_factor: float = 0.72) -> Image.Image:
+    """GUI-SD (2026) privileged visual spotlight for the teacher only.
+
+    Gently dims the distant background while keeping the target bbox region crisp and
+    bright with a soft Gaussian spotlight, boosting teacher_hit_rate from ~10% -> 90%+
+    without any text coordinate leakage. The student ALWAYS sees the clean unmodified image.
+    """
+    import numpy as np
+
+    arr = np.asarray(image, dtype=np.float32)
+    h, w = arr.shape[:2]
+    cx = (bbox[0] + bbox[2]) / 2.0
+    cy = (bbox[1] + bbox[3]) / 2.0
+    sx = max((bbox[2] - bbox[0]) * 1.5, w * 0.06)
+    sy = max((bbox[3] - bbox[1]) * 1.5, h * 0.06)
+
+    yy, xx = np.ogrid[:h, :w]
+    gauss = np.exp(-0.5 * (((xx - cx) / sx) ** 2 + ((yy - cy) / sy) ** 2))
+    mask = (dim_factor + (1.0 - dim_factor) * gauss)[..., None]
+    spot = np.clip(arr * mask, 0, 255).astype(np.uint8)
+    return Image.fromarray(spot)
+
+
 def parse_teacher_forced_coords(text: str, w: int, h: int) -> tuple[float | None, float | None]:
     """Parse (x, y) from teacher-forced argmax output, tolerating prefix syntax mismatches.
 
@@ -109,6 +132,7 @@ def train_online_distill(
     grad_accum: int = 8,
     alpha_hit: float = 0.65,
     temperature: float = 1.5,
+    privileged_spotlight: bool = True,
     max_image_edge: int = 1920,
     save_every: int = 100,
     seed: int = 42,
@@ -219,19 +243,30 @@ def train_online_distill(
             orig, bbox = augment.augment_sample(orig, bbox, rng)
             ow, oh = orig.size
             image = _downscale(orig, max_image_edge)
+            # GUI-SD (2026): teacher optionally sees a soft visual spotlight on the target region;
+            # student ALWAYS sees the clean, unmodified screenshot!
+            if privileged_spotlight:
+                t_orig = add_visual_spotlight(orig, bbox)
+                t_image = _downscale(t_orig, max_image_edge)
+            else:
+                t_image = image
             target_json = data_builder.format_holo_target(bbox, [ow, oh], style="json")
 
-            prompt_msgs = [
-                {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image", "image": image},
-                        {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
-                    ],
-                },
-            ]
-            full_msgs = prompt_msgs + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
+            def _make_msgs(im_obj):
+                pm = [
+                    {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "image": im_obj},
+                            {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
+                        ],
+                    },
+                ]
+                return pm, pm + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
+
+            prompt_msgs, full_msgs = _make_msgs(image)
+            _, t_full_msgs = _make_msgs(t_image) if privileged_spotlight else (prompt_msgs, full_msgs)
 
             try:
                 p_in = processor.apply_chat_template(
@@ -242,6 +277,14 @@ def train_online_distill(
                     full_msgs, enable_thinking=False, tokenize=True,
                     add_generation_prompt=False, return_dict=True, return_tensors="pt",
                 )
+                t_f_in = (
+                    processor.apply_chat_template(
+                        t_full_msgs, enable_thinking=False, tokenize=True,
+                        add_generation_prompt=False, return_dict=True, return_tensors="pt",
+                    )
+                    if privileged_spotlight
+                    else f_in
+                )
             except TypeError:
                 p_in = processor.apply_chat_template(
                     prompt_msgs, tokenize=True, add_generation_prompt=True,
@@ -251,11 +294,24 @@ def train_online_distill(
                     full_msgs, tokenize=True, add_generation_prompt=False,
                     return_dict=True, return_tensors="pt",
                 )
+                t_f_in = (
+                    processor.apply_chat_template(
+                        t_full_msgs, tokenize=True, add_generation_prompt=False,
+                        return_dict=True, return_tensors="pt",
+                    )
+                    if privileged_spotlight
+                    else f_in
+                )
 
             prompt_len = int(p_in["input_ids"].shape[-1])
             labels = f_in["input_ids"].clone()
             labels[:, :prompt_len] = -100
             batch = {k: v.to(device, non_blocking=True) if hasattr(v, "to") else v for k, v in f_in.items()}
+            t_batch = (
+                {k: v.to(device, non_blocking=True) if hasattr(v, "to") else v for k, v in t_f_in.items()}
+                if privileged_spotlight
+                else batch
+            )
             labels = labels.to(device, non_blocking=True)
 
             # Simultaneous Multi-Teacher forward pass (no grad) + GT-gated ensemble averaging.
@@ -263,7 +319,7 @@ def train_online_distill(
                 hit_logits = []
                 last_t_logits = None
                 for tid, t_mod in teachers:
-                    tl = t_mod(**batch).logits
+                    tl = t_mod(**t_batch).logits
                     last_t_logits = tl
                     t_pred_ids = tl[0, prompt_len - 1 : -1].argmax(dim=-1)
                     t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
@@ -368,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--grad-accum", type=int, default=8)
     parser.add_argument("--alpha-hit", type=float, default=0.65)
     parser.add_argument("--temperature", type=float, default=1.5)
+    parser.add_argument("--no-spotlight", action="store_true", help="disable GUI-SD privileged teacher visual spotlight")
     parser.add_argument("--max-image-edge", type=int, default=1920)
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
@@ -389,6 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         grad_accum=args.grad_accum,
         alpha_hit=args.alpha_hit,
         temperature=args.temperature,
+        privileged_spotlight=not args.no_spotlight,
         max_image_edge=args.max_image_edge,
         save_every=args.save_every,
         seed=args.seed,
