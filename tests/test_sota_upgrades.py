@@ -92,3 +92,14 @@ def test_trained_zoom_strategy_maps_pass2_coordinates_cleanly():
     assert pred.x is not None and pred.y is not None
     assert 980.0 <= pred.x <= 1020.0
     assert 480.0 <= pred.y <= 520.0
+
+
+def test_normalize_raw_bbox_handles_showui_01_floats():
+    from train.data_builder import normalize_raw_bbox
+
+    # Real ShowUI-desktop normalized [0, 1] bbox on 3360x2100 Retina screenshot
+    raw = [0.22976, 0.96, 0.94881, 0.98381]
+    px = normalize_raw_bbox(raw, 3360, 2100)
+    assert px == [772, 2016, 3188, 2066]
+    # Already-pixel bbox stays untouched
+    assert normalize_raw_bbox([100, 200, 140, 240], 1920, 1080) == [100, 200, 140, 240]

@@ -50,6 +50,14 @@ def format_holo_target(bbox: list[int], img_size: list[int], style: str = "json"
     return json.dumps({"x": nx, "y": ny}, separators=(",", ":"))
 
 
+def normalize_raw_bbox(raw_bbox: list[float], w: int, h: int) -> list[int]:
+    """Convert raw [x1, y1, x2, y2] bbox (either normalized [0,1] floats or pixel ints) to pixels."""
+    vals = [float(v) for v in raw_bbox]
+    if max(vals) <= 1.05 and min(vals) >= 0.0:
+        vals = [vals[0] * w, vals[1] * h, vals[2] * w, vals[3] * h]
+    return data.clamp_xyxy(vals, w, h)
+
+
 def filter_contaminated(
     samples: list[dict[str, Any]],
     forbidden_hashes: set[str],
@@ -101,7 +109,7 @@ def build_showui_desktop(
         raw_bbox = row.get("bbox")
         if not raw_bbox or len(raw_bbox) != 4:
             continue
-        bbox = data.clamp_xyxy(list(raw_bbox), w, h)
+        bbox = normalize_raw_bbox(list(raw_bbox), w, h)
         if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
             continue
 
