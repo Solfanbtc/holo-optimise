@@ -81,7 +81,8 @@ def train_online_distill(
     out_dir: Path,
     *,
     student_id: str = "Hcompany/Holo-3.1-0.8B",
-    teacher_id: str = "inclusionAI/UI-Venus-2-9B",
+    teacher_id: str = "Hcompany/Holo4-27B",
+    teacher_4bit: bool = False,
     mode: str = "lora",
     lora_r: int = 64,
     lora_alpha: int = 128,
@@ -113,10 +114,22 @@ def train_online_distill(
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
 
     processor = AutoProcessor.from_pretrained(student_id)
-    print(f"[distill] Loading frozen teacher: {teacher_id} ...", flush=True)
-    teacher = AutoModelForImageTextToText.from_pretrained(
-        teacher_id, dtype=dtype, device_map=device if device == "cuda" else None
-    )
+    print(f"[distill] Loading frozen teacher: {teacher_id} (4bit={teacher_4bit}) ...", flush=True)
+    if teacher_4bit and device == "cuda":
+        from transformers import BitsAndBytesConfig
+        qcfg = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+        )
+        teacher = AutoModelForImageTextToText.from_pretrained(
+            teacher_id, quantization_config=qcfg, device_map="auto"
+        )
+    else:
+        teacher = AutoModelForImageTextToText.from_pretrained(
+            teacher_id, dtype="auto" if "FP8" in teacher_id else dtype, device_map="auto" if device == "cuda" else None
+        )
     teacher.eval()
     for p in teacher.parameters():
         p.requires_grad = False
@@ -286,7 +299,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--train-jsonl", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--student", default="Hcompany/Holo-3.1-0.8B")
-    parser.add_argument("--teacher", default="inclusionAI/UI-Venus-2-9B")
+    parser.add_argument("--teacher", default="Hcompany/Holo4-27B")
+    parser.add_argument("--teacher-4bit", action="store_true", help="load 27B/35B teacher in 4-bit NF4 (~16GB VRAM)")
     parser.add_argument("--mode", choices=["lora", "full"], default="lora")
     parser.add_argument("--lora-r", type=int, default=64)
     parser.add_argument("--lora-alpha", type=int, default=128)
@@ -307,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         student_id=args.student,
         teacher_id=args.teacher,
+        teacher_4bit=args.teacher_4bit,
         mode=args.mode,
         lora_r=args.lora_r,
         lora_alpha=args.lora_alpha,
