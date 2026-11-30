@@ -64,3 +64,23 @@ def test_pack_topk_logits_and_sparse_kl_loss():
     assert float(loss.item()) > 0.0
     loss.backward()
     assert s_logits.grad is not None
+
+
+def test_taid_and_skew_rkl_losses_finite_and_bounded() -> None:
+    import torch
+    from train.distill_v2_opd import weighted_opd_loss
+
+    torch.manual_seed(0)
+    s = torch.randn(1, 6, 32, requires_grad=True)
+    # Extreme sharp teacher logits (simulating 27B -> 0.8B gap)
+    t = torch.zeros(1, 6, 32)
+    t[:, :, 5] = 40.0
+    labels = torch.tensor([[-100, -100, 5, 5, 5, 5]])
+
+    loss_skew, _, kl_skew = weighted_opd_loss(s, t, labels, None, kl_mode="skew_rkl", taid_alpha=0.5)
+    loss_rkl, _, kl_rkl = weighted_opd_loss(s, t, labels, None, kl_mode="reverse_kl", taid_alpha=1.0)
+    assert torch.isfinite(loss_skew)
+    # TAID + Skew-RKL dramatically dampens raw reverse-KL explosion on 34x capacity gaps!
+    assert kl_skew < kl_rkl
+    loss_skew.backward()
+    assert s.grad is not None and torch.isfinite(s.grad).all()

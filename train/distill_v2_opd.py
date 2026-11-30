@@ -71,8 +71,10 @@ def weighted_opd_loss(
     alpha_kl: float = 0.70,
     temperature: float = 1.5,
     kl_mode: str = "reverse_kl",
+    taid_alpha: float = 1.0,
+    skew_lambda: float = 0.15,
 ):
-    """Positionally-weighted Reverse-KL / JS-KL (+ optional CE) on unmasked coordinate tokens."""
+    """Positionally-weighted Reverse-KL / Skew-RKL / JS-KL (+ optional Sakana TAID & CE)."""
     import torch
     import torch.nn.functional as F
 
@@ -98,14 +100,21 @@ def weighted_opd_loss(
     ce_per_tok = F.cross_entropy(s_sel, y_sel, reduction="none")
     ce_loss = (ce_per_tok * w).sum()
 
+    # Sakana AI TAID (arXiv:2501.16937): smoothly interpolate teacher logits from student -> teacher
+    t_eff = (1.0 - taid_alpha) * s_sel.detach() + taid_alpha * t_sel if taid_alpha < 0.999 else t_sel
+
     s_logp = F.log_softmax(s_sel / temperature, dim=-1)
-    t_logp = F.log_softmax(t_sel / temperature, dim=-1)
+    t_logp = F.log_softmax(t_eff / temperature, dim=-1)
     s_prob = s_logp.exp()
     t_prob = t_logp.exp()
 
     if kl_mode == "reverse_kl":
         # Per-token D_KL(student || teacher) = sum_v p_s * (log p_s - log p_t)
         kl_per_tok = (s_prob * (s_logp - t_logp)).sum(dim=-1) * (temperature ** 2)
+    elif kl_mode == "skew_rkl":
+        # DistiLLM Skew Reverse-KL (arXiv:2402.03897): bounded gradients + mode-seeking precision!
+        mix = (skew_lambda * t_prob + (1.0 - skew_lambda) * s_prob.detach()).clamp_min(1e-8)
+        kl_per_tok = (s_prob * (s_logp - mix.log())).sum(dim=-1) * (temperature ** 2)
     elif kl_mode == "js":
         m_prob = (0.5 * (s_prob + t_prob)).clamp_min(1e-8)
         m_logp = m_prob.log()
@@ -437,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--on-policy-prob", type=float, default=0.50)
     parser.add_argument("--no-hidden-align", action="store_true")
     parser.add_argument("--hidden-weight", type=float, default=0.15)
-    parser.add_argument("--kl-mode", choices=["reverse_kl", "js", "forward_kl"], default="reverse_kl")
+    parser.add_argument("--kl-mode", choices=["reverse_kl", "skew_rkl", "js", "forward_kl"], default="skew_rkl")
     parser.add_argument("--alpha-kl", type=float, default=0.70)
     parser.add_argument("--temperature", type=float, default=1.5)
     parser.add_argument("--epochs", type=int, default=1)
