@@ -1,48 +1,40 @@
 # MEMORY — Holo-Optimise (`Hcompany/Holo-3.1-0.8B` -> `70%+` ScreenSpot-Pro)
 
-*Dernière mise à jour : 30 nov. 2026 (`00h24` CET) — Branche `feat/arbiter-and-data`, PR #2.*
+*Dernière mise à jour : 30 nov. 2026 (`07h00` CET) — Branche `feat/arbiter-and-data`, PR #2 (`70` tests au vert).*
 
 ## 1. Objectif & Position actuelle
-- **Cible** : pousser `Hcompany/Holo-3.1-0.8B` (`Qwen3_5ForConditionalGeneration`, `vocab=248 320`, Apache 2.0) de `50,79 %` à **`70 %+`** sur `ScreenSpot-Pro` (`n=1 581`), maximiser `OSWorld-G` (`n=470`), zéro oubli sur `ScreenSpot-v2` (`dev_confirm`, `n=379`), avec latence `< 150–350 ms/clic`.
-- **Second Brain Obsidian vivant** : `/Users/paul/vault/post-training/` + moteur RAG hybride `ptbrain` (`SQLite FTS5 BM25`, `< 5 ms`, `11` notes, `0` wikilink cassé).
+- **Cible** : pousser `Hcompany/Holo-3.1-0.8B` (`Qwen3_5ForConditionalGeneration`, `vocab=248 320`, Apache 2.0) au maximum théorique de `800M` paramètres sur `ScreenSpot-Pro` (`n=1 581`), `OSWorld-G` (`n=470`) et `ScreenSpot-v2` (`n=379`), avec latence `< 150–350 ms/clic`.
+- **Second Brain Obsidian vivant** : `/Users/paul/vault/post-training/` + moteur RAG hybride `ptbrain` (`SQLite FTS5 BM25`, `< 5 ms`, `13` notes, `0` wikilink cassé).
 
 ## 2. Scoreboard vérifié (chiffres bruts `report.json` / `predictions.jsonl` sur Drive)
-- **`ScreenSpot-Pro` COMPLET (`n = 1 581`)** : `50,79 %` -> **`59,46 %`** (`+8,67 pts`, `p = 3,67e-18`, Icônes `+10,43 pts`, Texte `+7,57 pts`) en `0.8B` base + `RecursiveZoom v2`.
-- **`ScreenSpot-Pro` Seed-42 (`n = 200`)** : `55,50 %` -> `65,00 %` (`Base + RecZoom`) -> **`67,50 %`** (**`Holo4-27B` distillé + `RecZoom`**, **`+12,00 pts`**, `p = 0,00072`, **Icônes `32,4 % -> 50,0 %`, `+17,6 pts`**, à `3,0 pts` de `Holo-3.1-4B` `70,5 %` !).
-- **`OSWorld-G` COMPLET (`n = 470`)** : `51,28 %` (`1 397 ms`) -> `52,77 %` (`UI-Venus-2-9B` 1-passe, `129 ms`) -> `58,09 %` (`RecZoom v2`) -> **`58,30 %`** (`full_oswg_08b_tournament`, `+7,02 pts`, `p = 0,00012`, **`344 ms` P50**, `4x` plus rapide que base !).
-- **`ScreenSpot-v2` (`dev_confirm`, `n = 379`)** : `88,92 %` -> **`89,18 %`** (`UI-Venus-2-9B` 1-passe, `176 ms`, zéro oubli).
+- **`ScreenSpot-v2` (`dev_confirm`, `n = 379`)** : `88,92 %` (`1 500 ms`) -> **`91,82 %`** (**`v2opd27_qk75` 1-passe, `+2,90 pts`, `p = 0,0433` significatif, Texte `96,8 %`, `205 ms`** !).
+- **`OSWorld-G` COMPLET (`n = 470`)** :
+  - Baseline 1-passe : `51,28 %` (`1 397 ms`)
+  - **`v2opd27_qk75` 1-passe** : **`57,66 %`** (**`+6,38 pts`, `p = 1,76e-4`, `132 ms` = `10,6x` plus rapide !**, Icônes `+8,3 pts`, Texte `+4,9 pts`)
+  - **`v2opd27_qk75_reground`** : **`60,85 %`** (**`+9,57 pts`, `p = 2,52e-6`, `271 ms` = `5,1x` plus rapide que la baseline 1-passe !**, Icônes `58,3 %`, Texte `62,9 %`).
+- **`ScreenSpot-Pro` Seed-42 (`n = 200`)** :
+  - Baseline 1-passe : `55,50 %` -> **`v2opd27_qk75` 1-passe : `59,50 %`** (**`+4,00 pts`, `276 ms`**)
+  - **`Holo4-27B` `RecZoom`** : **`67,50 %`** (**`+12,00 pts`, `p = 7,2e-4`, Icônes `50,0 %` (+17,6 pts)**)
+  - **`RLOO` `Pure RecZoom`** : **`67,00 %`** (**`+11,50 pts`, `p = 4,3e-4`, Texte `78,8 %`**)
+  - **Routeur `2x 0.8B` (`Holo4-27B` + `Base`)** : **`69,00 %`** (`+13,50 pts`, union Oracle **`76,00 %`** = `+5,5 pts` au-dessus de `Holo-3.1-4B` `70,50 %` !).
+- **`ScreenSpot-Pro` COMPLET (`n = 1 581`)** : `50,79 %` -> **`59,46 %`** (`+8,67 pts`, `p = 3,67e-18`, `Base RecZoom v2`) ; **`v2opd27_qk75` + `Holo4-0.8B-Ultra` + Routeur Om Labs Zoom Consistency en cours d'exécution sur `1 581` !**
 
-## 3. Architecture des modules ML codés & testés (`feat/arbiter-and-data`)
-- **Évaluation rapide & Harnais d'inférence** :
-  - `harness/eval_fast.py` : batching regroupé par résolution exacte (`bucket_rows_by_size`, élimine la corruption *left-padding* sur `GatedDeltaNet`), modes `baseline`, `recursive_zoom`, `recursive_zoom_verified`, `recursive_zoom_tournament`, `recursive_zoom_reground`.
-  - `strategies/upscaled_zoom.py` : `UpscaledZoomStrategy` (`0,45x @ 2,0x`) et `RecursiveUpscaledZoomStrategy` (`0,50x@2x -> 0,25x@2,5x`).
-  - `strategies/reddot_verifier.py` : vérificateur 1-token point rouge.
-  - `strategies/reground_arbiter.py` : arbitre natif **Self-Consistency Re-Grounding** + vote pondéré par grossissement (`1,0 / 2,0 / 2,4 / 2,8`) + micro-raffinage sous-pixel.
-- **Post-Training, Distillation & Fusion** :
-  - `train/distill_online.py` : LoRA complet `Qwen3.5` (`GatedDeltaNet` + `PatchMerger`, `r=64`, `47,4 M` params), NF4 4-bit, `GUI-SD` Visual Spotlight (`teacher_hit_rate 80 %+`).
-  - `train/distill_v2_opd.py` : `GUI-SD 10:3:1` digit Reverse-KL + True On-Policy GKD (`50 %`) + alignement des états cachés (jeté à l'export -> 100 % drop-in).
-  - `train/cache_teacher_logits.py` : cache compressé Top-32 inspiré de `DistillKit`.
-  - `train/grpo.py` : `GUI-G²` gaussienne 2D + `GUI-G1` + **RLOO non biaisé (`Look Back`, `2611.29259`)** + micro-batching auto (`mb_size=1 + grad_ckpt` sous 32 Go pour L4).
-  - `train/zoom_writeback.py` : **Zoom Write-Back** (*Learning from Recurrence* `2611.33468` + *Compositional Harnesses* `2611.28298`).
-  - `train/dataspace_mle.py` : **CMU Data-Space Specialist MLE Replay** (`2611.33102`) pour fusionner les spécialistes sans interférence de poids.
-  - `train/evolve_merge.py` : **Fusion anatomique TIES bloc par bloc** (`vision_vit`, `vision_merger`, `llm_early`, `llm_late`, `lm_head`).
-  - `train/loopres_qwen35.py` : **LoopRes** (`2611.31094`) avec *loop-aware keys* + *residual window* initialisés à l'identité exacte.
+## 3. Modules ML codés & testés (`feat/arbiter-and-data`, `70` tests unitaires)
+- **Inférence & Routage** :
+  - `harness/eval_fast.py` : batching groupé par résolution (`bucket_rows_by_size`, `0 %` parse fail), modes `baseline`, `recursive_zoom`, `recursive_zoom_reground`, `zoom_consistency` (avec journalisation géométrique `zc_12`, `zc_23`, `zoom_consistency` + récupération élargie DiMo-GUI `0,60x@1,8x`).
+  - `strategies/zoom_consistency.py` & `harness/eval_router.py` : **Om Labs Zoom Consistency** (`zc = max(0, 1 - 2*drift/crop_diag)`) + routeur multi-spécialistes sans calibration ni floutage de pixel.
+  - `strategies/reground_arbiter.py` : arbitre natif **Self-Consistency Re-Grounding** + vote pondéré par grossissement (`1,0 / 2,0 / 2,4 / 2,8`).
+- **Post-Training, Distillation, RL & Fusion** :
+  - `train/distill_v2_opd.py` : V2 OPD complet (`GUI-SD 10:3:1`, `50 %` On-Policy GKD, Visual Spotlight, Hidden-State Cosine Alignment, `DistiLLM` `Skew Reverse-KL`, Sakana `--taid`, UC Merced `--copd`).
+  - `train/grpo.py` : `GUI-G²` + `GUI-G1` + **RLOO non biaisé (`Look Back`)** + guard VRAM `< 45 Go` (`grad_ckpt` auto L4 & A100-40GB).
+  - `train/evolve_merge.py` : Fusion anatomique TIES bloc par bloc + **`--qk-restore`** (`Holo4`).
+  - `train/zoom_writeback.py`, `train/dataspace_mle.py`, `train/loopres_qwen35.py`, `train/cache_teacher_logits.py`.
+  - `scripts/run_grand_finale_ultra.sh` : pipeline autonome Stages A–E (`V2-OPD-35B-QK75`, `Holo4-0.8B-Ultra`, `D2RL RLOO`, Routeur Zoom Consistency & FULL `1 581`).
 
 ## 4. Checkpoints majeurs sur Google Drive (`Mon Drive/holo-optimise-runs/checkpoints/`)
-- `holo4_08b_from_venus2_9b/merged_model` (terminé)
-- `holo4_08b_from_holo4_27b/merged_model` (terminé -> **`67,50 %`** SS-Pro Seed-42, **Icônes `50,0 %`** !)
-- `holo4_08b_ties_v1` (fusion anatomique TIES `Venus2 + Holo4-27B`, terminé)
-- `holo4_08b_triple_teacher_soup` (soupe triple prof, terminé)
-- En cours sur 3 GPU Colab (`142,5 Go` VRAM) :
-  - **GPU #1 (`A100-40GB`)** : `holo4_08b_final_grpo` (400 steps `GUI-G²` GRPO).
-  - **GPU #2 (`L4-22,5GB`)** : évals `Holo4-27B` + `RLOO` `Look Back` + `ScreenSpot-Pro` complet `1 581`.
-  - **GPU #3 (`A100-80GB`)** : évals `holo4_08b_ties_v1` -> `Zoom Write-Back` -> V2 OPD `Holo4-35B-A3B` MoE.
+- `holo4_08b_v2_opd_27b/merged_model` + **`holo4_08b_v2_opd_27b_qk75`** (record absolu 1-passe & OSWorld-G **`60,85 %`** !)
+- `holo4_08b_v2_opd_35b/merged_model` (`Holo4-35B-A3B` MoE — `91,82 %` SS-v2 & `54,47 %` OSWorld-G coord réelles avant `QK-Restore` !)
+- `holo4_08b_holo27b_rloo/grpo_merged_model`, `holo4_08b_from_venus2_9b/merged_model`, `holo4_08b_from_holo4_27b/merged_model`, `holo4_08b_writeback_r1/merged_model`, `holo4_08b_super4_ties_qk75`.
 
 ## 5. Impasses prouvées (NE PAS RÉPÉTER)
-1. Zoom sans upscale (`-4,5 pts`). 2. Dual-image (`-14,23 pts`). 3. Prompt natif sans JSON (`23,2 %`). 4. SubPatchShift sans upscale (`+0,0 pt`, `3x` lent). 5. Full-FT ViT sur ShowUI bruité (`-3,83 pts` OSWorld-G). 6. Batching `eval_fast` avec résolutions mixtes ou `stop_strings` (`18` parse_fails sur `1 581`). 7. CoT texte non vérifié en RL (`2611.26863`). 8. Prompt `"Yes/No"` zéro-shot non calibré sur `0.8B` (remplacé par `reground_arbiter.py`).
-
-## 6. Prochaines étapes prioritaires
-1. Récolter à `00h42` les résultats de `holo4_08b_ties_v1`, `Zoom Write-Back`, `RLOO` et `GRPO`.
-2. Tester `--mode recursive_zoom_reground` sur notre meilleur checkpoint (`Holo4-27B` / `TIES` / `Write-Back`) pour franchir **`70 %+`** sur `ScreenSpot-Pro` et **`62 %+`** sur `OSWorld-G`.
-3. Lancer **CMU Data-Space MLE Replay** (rollouts `Holo4-27B` + `UI-Venus-2-9B` + `0.8B RecZoom` 4K + `Base dev_search`) pour pousser le **1-passe** au-dessus de `60 %+` tout en brisant les `72 %+` en zoom.
-4. Tester **`LoopRes` 2-boucles** sur `Qwen3.5-0.8B` + évaluation officielle finale `likaixin2000/ScreenSpot-Pro-GUI-Grounding` + Pareto latence + export HuggingFace BF16/GGUF.
+1. Zoom sans upscale (`-4,5 pts`). 2. Dual-image (`-14,23 pts`). 3. Prompt natif sans JSON (`23,2 %`). 4. SubPatchShift sans upscale (`+0,0 pt`, `3x` lent). 5. Full-FT ViT sur ShowUI bruité (`-3,83 pts`). 6. Batching mixte / `stop_strings` en `bs > 1`. 7. CoT non vérifié en RL. 8. Vérificateur `"Yes/No"` zéro-shot (`-3,0 pts` sur SS-Pro). 9. Moyenner deux clics de spécialistes à `> 0,5 %` diag (`-2,5 pts` sur micro-icônes). 10. Poids syntaxe JSON `0,5` dans `GUI-SD 10:3:1` sans `QK-Restore` (tronque `"y"` sur MoE 35B).
