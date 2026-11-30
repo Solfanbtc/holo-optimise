@@ -152,8 +152,10 @@ def prepare_screenspot_v2(seed: int = 42, confirm_ratio: float = 0.30) -> tuple[
 
     dev_search.sort(key=lambda r: r["id"])
     dev_confirm.sort(key=lambda r: r["id"])
+    full_v2 = sorted(dev_search + dev_confirm, key=lambda r: r["id"])
     write_jsonl(SPLITS_DIR / "dev_search.jsonl", dev_search)
     write_jsonl(SPLITS_DIR / "dev_confirm.jsonl", dev_confirm)
+    write_jsonl(SPLITS_DIR / "test" / "screenspot_v2_full.jsonl", full_v2)
     return dev_search, dev_confirm
 
 
@@ -260,6 +262,148 @@ def prepare_osworld_g() -> list[dict[str, Any]]:
     return samples
 
 
+def _save_pil_and_hash(im: Any, img_dir: Path) -> tuple[Path, int, int, str] | None:
+    """Convert PIL Image / raw bytes to canonical RGB PNG, returning (path, w, h, sha256)."""
+    import io
+
+    if isinstance(im, dict) and im.get("bytes"):
+        im = Image.open(io.BytesIO(im["bytes"]))
+    elif isinstance(im, (bytes, bytearray)):
+        im = Image.open(io.BytesIO(im))
+    elif isinstance(im, (str, Path)) and Path(im).exists():
+        im = Image.open(im)
+    if not isinstance(im, Image.Image):
+        return None
+    im = im.convert("RGB")
+    w, h = im.size
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    raw_bytes = buf.getvalue()
+    img_sha = hashlib.sha256(raw_bytes).hexdigest()
+    img_path = img_dir / f"{img_sha[:16]}.png"
+    if not img_path.exists():
+        img_path.write_bytes(raw_bytes)
+    return img_path, w, h, img_sha
+
+
+def prepare_webclick() -> list[dict[str, Any]]:
+    """Download Hcompany/WebClick (1,639 samples) for 1-to-1 H Company Grounding UI Card."""
+    from datasets import load_dataset
+
+    out_dir = RAW_DIR / "webclick"
+    img_dir = out_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    ds = load_dataset("Hcompany/WebClick", split="test")
+    samples: list[dict[str, Any]] = []
+    for idx, item in enumerate(ds):
+        saved = _save_pil_and_hash(item.get("image"), img_dir)
+        if saved is None:
+            continue
+        img_path, w, h, img_sha = saved
+        raw_bbox = item.get("bbox")
+        if not raw_bbox or len(raw_bbox) != 4:
+            continue
+        bbox = clamp_xyxy(list(raw_bbox), w, h)
+        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            continue
+        samples.append({
+            "id": f"webclick_{idx:04d}",
+            "source": "webclick",
+            "platform": "web",
+            "ui_type": "unknown",
+            "application": str(item.get("bucket") or "web"),
+            "instruction": str(item.get("instruction", "")).strip(),
+            "image_path": img_path.relative_to(REPO).as_posix(),
+            "img_size": [w, h],
+            "bbox": bbox,
+            "image_sha256": img_sha,
+        })
+    samples.sort(key=lambda r: r["id"])
+    write_jsonl(SPLITS_DIR / "test" / "webclick.jsonl", samples)
+    return samples
+
+
+def prepare_showdown() -> list[dict[str, Any]]:
+    """Download generalagents/showdown-clicks (557 samples) for 1-to-1 H Company Grounding UI Card."""
+    from datasets import load_dataset
+
+    out_dir = RAW_DIR / "showdown"
+    img_dir = out_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    ds = load_dataset("generalagents/showdown-clicks", split="dev")
+    samples: list[dict[str, Any]] = []
+    for idx, item in enumerate(ds):
+        saved = _save_pil_and_hash(item.get("image"), img_dir)
+        if saved is None:
+            continue
+        img_path, w, h, img_sha = saved
+        coords = [item.get("x1"), item.get("y1"), item.get("x2"), item.get("y2")]
+        if any(c is None for c in coords):
+            continue
+        bbox = clamp_xyxy([float(c) for c in coords], w, h)
+        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            continue
+        samples.append({
+            "id": f"showdown_{item.get('id', f'{idx:04d}')}",
+            "source": "showdown",
+            "platform": "desktop",
+            "ui_type": "unknown",
+            "application": "macos",
+            "instruction": str(item.get("instruction", "")).strip(),
+            "image_path": img_path.relative_to(REPO).as_posix(),
+            "img_size": [w, h],
+            "bbox": bbox,
+            "image_sha256": img_sha,
+        })
+    samples.sort(key=lambda r: r["id"])
+    write_jsonl(SPLITS_DIR / "test" / "showdown.jsonl", samples)
+    return samples
+
+
+def prepare_groundui_1k() -> list[dict[str, Any]]:
+    """Download agent-studio/GroundUI-1K (1,000 samples) for 1-to-1 H Company Grounding UI Card."""
+    from datasets import load_dataset
+
+    out_dir = RAW_DIR / "groundui_1k"
+    img_dir = out_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    ds = load_dataset("agent-studio/GroundUI-1K", split="train")
+    samples: list[dict[str, Any]] = []
+    for idx, item in enumerate(ds):
+        saved = _save_pil_and_hash(item.get("image"), img_dir)
+        if saved is None:
+            continue
+        img_path, w, h, img_sha = saved
+        raw_bbox = item.get("bbox")
+        if not raw_bbox or len(raw_bbox) != 4:
+            continue
+        bbox = clamp_xyxy([float(c) for c in raw_bbox], w, h)
+        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            continue
+        samples.append({
+            "id": f"groundui1k_{idx:04d}",
+            "source": "groundui_1k",
+            "platform": str(item.get("platform") or "desktop"),
+            "ui_type": "unknown",
+            "application": str(item.get("source") or "desktop"),
+            "instruction": str(item.get("instruction", "")).strip(),
+            "image_path": img_path.relative_to(REPO).as_posix(),
+            "img_size": [w, h],
+            "bbox": bbox,
+            "image_sha256": img_sha,
+        })
+    samples.sort(key=lambda r: r["id"])
+    write_jsonl(SPLITS_DIR / "test" / "groundui_1k.jsonl", samples)
+    return samples
+
+
+def _is_expected_superset_pair(k1: str, k2: str) -> bool:
+    pair = {k1, k2}
+    return "test/screenspot_v2_full.jsonl" in pair and bool(
+        pair & {"dev_search.jsonl", "dev_confirm.jsonl"}
+    )
+
+
 def build_manifest() -> dict[str, Any]:
     """Compute SHA-256 and counts for all split JSONL files, checking zero image overlap."""
     splits: dict[str, dict[str, Any]] = {}
@@ -281,6 +425,8 @@ def build_manifest() -> dict[str, Any]:
     keys = sorted(image_sets)
     for i, k1 in enumerate(keys):
         for k2 in keys[i + 1 :]:
+            if _is_expected_superset_pair(k1, k2):
+                continue
             inter = image_sets[k1] & image_sets[k2]
             if inter:
                 overlaps.append(f"{k1} <-> {k2}: {len(inter)} overlapping images")
@@ -316,6 +462,8 @@ def verify_manifest() -> list[str]:
     keys = sorted(image_sets)
     for i, k1 in enumerate(keys):
         for k2 in keys[i + 1 :]:
+            if _is_expected_superset_pair(k1, k2):
+                continue
             inter = image_sets[k1] & image_sets[k2]
             if inter:
                 problems.append(f"image overlap {k1} <-> {k2}: {len(inter)}")
@@ -326,27 +474,32 @@ def resolve_split_path(split: str, allow_test: bool = False) -> Path:
     mapping = {
         "dev_search": SPLITS_DIR / "dev_search.jsonl",
         "dev_confirm": SPLITS_DIR / "dev_confirm.jsonl",
+        "screenspot_v2_full": SPLITS_DIR / "test" / "screenspot_v2_full.jsonl",
         "screenspot_pro": SPLITS_DIR / "test" / "screenspot_pro.jsonl",
         "osworld_g": SPLITS_DIR / "test" / "osworld_g.jsonl",
+        "webclick": SPLITS_DIR / "test" / "webclick.jsonl",
+        "showdown": SPLITS_DIR / "test" / "showdown.jsonl",
+        "groundui_1k": SPLITS_DIR / "test" / "groundui_1k.jsonl",
     }
+    test_splits = {"screenspot_v2_full", "screenspot_pro", "osworld_g", "webclick", "showdown", "groundui_1k"}
     if split not in mapping:
         raise ValueError(f"Unknown split '{split}'. Expected one of {sorted(mapping)}")
-    if split in {"screenspot_pro", "osworld_g"} and not allow_test:
+    if split in test_splits and not allow_test:
         raise PermissionError(f"Split '{split}' is a hidden test split; pass --allow-test explicitly.")
     return mapping[split]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare", choices=["dev", "test", "all"], help="download and build splits")
+    parser.add_argument("--prepare", choices=["dev", "test", "hcompany_card", "all"], help="download and build splits")
     parser.add_argument("--verify", action="store_true", help="verify split checksums and leakage")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
 
-    if args.prepare in {"dev", "all"}:
+    if args.prepare in {"dev", "hcompany_card", "all"}:
         ds, dc = prepare_screenspot_v2(seed=args.seed)
-        print(f"Prepared ScreenSpot-v2: dev_search={len(ds)}, dev_confirm={len(dc)}")
-    if args.prepare in {"test", "all"}:
+        print(f"Prepared ScreenSpot-v2: dev_search={len(ds)}, dev_confirm={len(dc)}, full={len(ds)+len(dc)}")
+    if args.prepare in {"test", "hcompany_card", "all"}:
         sp = prepare_screenspot_pro()
         print(f"Prepared ScreenSpot-Pro (test): {len(sp)}")
         try:
@@ -354,6 +507,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Prepared OSWorld-G (test): {len(oswg)}")
         except ImportError:
             print("Skipped OSWorld-G (install 'datasets' to prepare parquet test split)")
+    if args.prepare in {"hcompany_card", "all"}:
+        for name, fn in [
+            ("WebClick", prepare_webclick),
+            ("Showdown", prepare_showdown),
+            ("GroundUI-1K", prepare_groundui_1k),
+        ]:
+            try:
+                rows = fn()
+                print(f"Prepared {name} (test): {len(rows)}")
+            except Exception as e:
+                print(f"Skipped {name}: {e}")
     if args.prepare:
         manifest = build_manifest()
         print(json.dumps(manifest, indent=2))
