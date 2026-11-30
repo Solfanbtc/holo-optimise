@@ -325,36 +325,50 @@ def prepare_webclick() -> list[dict[str, Any]]:
 
 def prepare_showdown() -> list[dict[str, Any]]:
     """Download generalagents/showdown-clicks (557 samples) for 1-to-1 H Company Grounding UI Card."""
-    from datasets import load_dataset
+    import csv
 
     out_dir = RAW_DIR / "showdown"
-    img_dir = out_dir / "images"
-    img_dir.mkdir(parents=True, exist_ok=True)
-    ds = load_dataset("generalagents/showdown-clicks", split="dev")
+    snapshot_download(
+        repo_id="generalagents/showdown-clicks",
+        repo_type="dataset",
+        local_dir=str(out_dir),
+    )
+    csv_files = list(out_dir.rglob("data.csv"))
+    if not csv_files:
+        return []
+    img_index = _index_images(out_dir)
+    img_cache: dict[Path, tuple[int, int, str]] = {}
     samples: list[dict[str, Any]] = []
-    for idx, item in enumerate(ds):
-        saved = _save_pil_and_hash(item.get("image"), img_dir)
-        if saved is None:
-            continue
-        img_path, w, h, img_sha = saved
-        coords = [item.get("x1"), item.get("y1"), item.get("x2"), item.get("y2")]
-        if any(c is None for c in coords):
-            continue
-        bbox = clamp_xyxy([float(c) for c in coords], w, h)
-        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
-            continue
-        samples.append({
-            "id": f"showdown_{item.get('id', f'{idx:04d}')}",
-            "source": "showdown",
-            "platform": "desktop",
-            "ui_type": "unknown",
-            "application": "macos",
-            "instruction": str(item.get("instruction", "")).strip(),
-            "image_path": img_path.relative_to(REPO).as_posix(),
-            "img_size": [w, h],
-            "bbox": bbox,
-            "image_sha256": img_sha,
-        })
+    with csv_files[0].open("r", encoding="utf-8", newline="") as f:
+        for idx, item in enumerate(csv.DictReader(f)):
+            raw_img = str(item.get("image") or "").strip()
+            img_path = img_index.get(raw_img) or img_index.get(Path(raw_img).name)
+            if img_path is None:
+                continue
+            if img_path not in img_cache:
+                with Image.open(img_path) as im:
+                    w, h = im.size
+                img_cache[img_path] = (w, h, sha256_file(img_path))
+            w, h, img_sha = img_cache[img_path]
+            try:
+                coords = [float(item["x1"]), float(item["y1"]), float(item["x2"]), float(item["y2"])]
+            except (KeyError, TypeError, ValueError):
+                continue
+            bbox = clamp_xyxy(coords, w, h)
+            if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+                continue
+            samples.append({
+                "id": f"showdown_{item.get('id', f'{idx:04d}')}",
+                "source": "showdown",
+                "platform": "desktop",
+                "ui_type": "unknown",
+                "application": "macos",
+                "instruction": str(item.get("instruction", "")).strip(),
+                "image_path": img_path.relative_to(REPO).as_posix(),
+                "img_size": [w, h],
+                "bbox": bbox,
+                "image_sha256": img_sha,
+            })
     samples.sort(key=lambda r: r["id"])
     write_jsonl(SPLITS_DIR / "test" / "showdown.jsonl", samples)
     return samples
