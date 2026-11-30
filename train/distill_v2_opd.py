@@ -186,6 +186,79 @@ def cross_tokenizer_digit_soft_kl(
     return torch.stack(losses).mean()
 
 
+def hard_neighbor_unlikelihood_loss(
+    student_logits,
+    labels,
+    comp_tokens: list[str],
+    bbox: list[float],
+    img_size: tuple[int, int] | list[int],
+):
+    """Hard-Neighbor Repulsion (Unlikelihood Distillation) on on-policy wrong clicks.
+
+    When the student generates an on-policy rollout that diverges outside the ground-truth
+    bbox (e.g., clicking an adjacent toolbar icon), we locate the exact FIRST diverging
+    coordinate digit `p` (where the prefix was still valid before `p`, and emitting `tok[p]`
+    makes `[lo, hi]` unreachable) and apply bounded unlikelihood `-log(1 - p_s(wrong_tok))`
+    so the student actively repels wrong neighbor icons without any extra forward pass!
+    """
+    import torch
+    import torch.nn.functional as F
+
+    shift_s = student_logits[:, :-1, :].float()
+    shift_y = labels[:, 1:]
+    mask = shift_y != -100
+    s_sel = shift_s[mask]
+    y_sel = shift_y[mask]
+    n = min(len(comp_tokens), int(s_sel.shape[0]))
+    if n == 0:
+        return shift_s.sum() * 0.0
+
+    ow, oh = max(float(img_size[0]), 1.0), max(float(img_size[1]), 1.0)
+    lo_x = max(0, int(math.floor((float(bbox[0]) / ow) * 1000.0)) - 2)
+    hi_x = min(1000, int(math.ceil((float(bbox[2]) / ow) * 1000.0)) + 2)
+    lo_y = max(0, int(math.floor((float(bbox[1]) / oh) * 1000.0)) - 2)
+    hi_y = min(1000, int(math.ceil((float(bbox[3]) / oh) * 1000.0)) + 2)
+    ranges = [(lo_x, hi_x), (lo_y, hi_y)]
+
+    penalties = []
+    coord_idx = 0
+    i = 0
+    while i < n:
+        if comp_tokens[i].strip().isdigit():
+            j = i
+            while j < n and comp_tokens[j].strip().isdigit():
+                j += 1
+            if coord_idx < 2:
+                lo, hi = ranges[coord_idx]
+                coord_idx += 1
+                total_chars = sum(len(comp_tokens[p].strip()) for p in range(i, j))
+                prefix_str = ""
+                chars_so_far = 0
+                for p in range(i, j):
+                    tok_d = comp_tokens[p].strip()
+                    new_prefix = prefix_str + tok_d
+                    new_chars = chars_so_far + len(tok_d)
+                    rem_after = max(0, total_chars - new_chars)
+                    pval = int(new_prefix)
+                    min_reach = pval * (10 ** rem_after)
+                    max_reach = (pval + 1) * (10 ** rem_after) - 1
+                    if max_reach < lo or min_reach > hi:
+                        # First diverging digit! Repel this exact wrong token via unlikelihood.
+                        probs = F.softmax(s_sel[p], dim=-1)
+                        p_wrong = probs[y_sel[p]].clamp(0.0, 0.999)
+                        penalties.append(-torch.log((1.0 - p_wrong).clamp_min(1e-4)))
+                        break
+                    prefix_str = new_prefix
+                    chars_so_far = new_chars
+            i = j
+        else:
+            i += 1
+
+    if not penalties:
+        return shift_s.sum() * 0.0
+    return torch.stack(penalties).mean()
+
+
 def weighted_opd_loss(
     student_logits,
     teacher_logits,
@@ -639,6 +712,11 @@ def train_opd_v2(
                     s_tail, t_target_tail, w_tail, y_tail, token_weights=tok_weights,
                 )
                 loss = loss + copd_weight * c_loss
+
+            # Hard-Neighbor Unlikelihood Repulsion on on-policy wrong clicks (zero extra forward pass!)
+            if do_on_policy and t_hit:
+                ul_loss = hard_neighbor_unlikelihood_loss(s_tail, y_tail, comp_tokens, bbox, (ow, oh))
+                loss = loss + 0.15 * ul_loss
 
             # Cross-Tokenizer Multi-Teacher Exact Digit-Subspace Soft-KL (if row carries 10-way digit probs!)
             row_digit_probs = row.get("teacher_digit_probs")
