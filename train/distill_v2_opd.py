@@ -132,6 +132,72 @@ def weighted_opd_loss(
     return total, float(ce_loss.item()), float(kl_loss.item())
 
 
+def copd_dual_branch_loss(
+    student_logits,
+    strong_logits,
+    weak_logits,
+    labels,
+    *,
+    ref_logits=None,
+    token_weights=None,
+    top_k: int = 16,
+    margin_delta: float = 0.05,
+    tau: float = 1.0,
+):
+    """Contrastive On-Policy Distillation (cOPD, arXiv:2611.28359, Eqs. 1-4).
+
+    Three-way token comparison over Top-K of reference policy `pi_ref`:
+      - Positive branch m_v^+: pi_s - pi_ref > delta AND pi_ref - pi_w > delta (reinforce strong tokens)
+      - Negative branch m_v^-: pi_w - pi_ref > delta AND pi_ref - pi_s > delta (suppress weak distractors)
+      - Neutral tokens abstain (m_v = 0), preserving JSON syntax cleanly.
+      - Loss = - sum_{v in TopK} (m_v^+ + m_v^-) * q_theta(v) * tanh((log pi_s(v) - log pi_w(v)) / tau).
+    """
+    import torch
+    import torch.nn.functional as F
+
+    shift_s = student_logits[:, :-1, :].float()
+    shift_strong = strong_logits[:, :-1, :].float().detach()
+    shift_weak = weak_logits[:, :-1, :].float().detach()
+    shift_ref = (ref_logits[:, :-1, :].float().detach() if ref_logits is not None else shift_s.detach())
+    shift_y = labels[:, 1:]
+    mask = shift_y != -100
+
+    s_sel = shift_s[mask]
+    strong_sel = shift_strong[mask]
+    weak_sel = shift_weak[mask]
+    ref_sel = shift_ref[mask]
+    n_tok = s_sel.shape[0]
+    if n_tok == 0:
+        zero = shift_s.sum() * 0.0
+        return zero, 0, 0
+
+    k = min(top_k, s_sel.shape[-1])
+    p_ref_full = F.softmax(ref_sel, dim=-1)
+    top_p_ref, top_idx = torch.topk(p_ref_full, k=k, dim=-1)
+
+    q_theta = F.softmax(s_sel, dim=-1).gather(-1, top_idx)
+    p_strong = F.softmax(strong_sel, dim=-1).gather(-1, top_idx)
+    p_weak = F.softmax(weak_sel, dim=-1).gather(-1, top_idx)
+
+    log_p_strong = F.log_softmax(strong_sel, dim=-1).gather(-1, top_idx)
+    log_p_weak = F.log_softmax(weak_sel, dim=-1).gather(-1, top_idx)
+
+    m_pos = ((p_strong - top_p_ref) > margin_delta) & ((top_p_ref - p_weak) > margin_delta)
+    m_neg = ((p_weak - top_p_ref) > margin_delta) & ((top_p_ref - p_strong) > margin_delta)
+    m_all = (m_pos | m_neg).float()
+
+    delta_log = torch.tanh((log_p_strong - log_p_weak) / max(tau, 1e-4))
+    per_tok = -(m_all * q_theta * delta_log).sum(dim=-1)
+
+    if token_weights is not None and len(token_weights) == n_tok:
+        w = torch.tensor(token_weights, device=s_sel.device, dtype=torch.float32)
+        w = w / w.sum().clamp_min(1e-6)
+        loss = (per_tok * w).sum()
+    else:
+        loss = per_tok.mean()
+    return loss, int(m_pos.sum().item()), int(m_neg.sum().item())
+
+
 def hidden_cosine_loss(student_h, teacher_h, projector):
     """Align student final multimodal hidden states to teacher hidden states via cosine distance."""
     import torch.nn.functional as F

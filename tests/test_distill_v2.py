@@ -84,3 +84,32 @@ def test_taid_and_skew_rkl_losses_finite_and_bounded() -> None:
     assert kl_skew < kl_rkl
     loss_skew.backward()
     assert s.grad is not None and torch.isfinite(s.grad).all()
+
+
+def test_copd_dual_branch_reinforces_strong_and_suppresses_weak() -> None:
+    import torch
+    from train.distill_v2_opd import copd_dual_branch_loss
+
+    # Construct 3-way token contrast on vocab=10:
+    # token 2: strong=0.70 > ref=0.30 > weak=0.05  -> positive branch (m_pos=1)
+    # token 7: weak=0.70   > ref=0.30 > strong=0.05 -> negative branch (m_neg=1)
+    # neutral tokens: equal probabilities -> abstain (m=0)
+    def logits_from_probs(probs):
+        return torch.tensor(probs, dtype=torch.float32).clamp_min(1e-6).log().view(1, 1, -1).repeat(1, 3, 1)
+
+    p_strong = [0.03, 0.03, 0.70, 0.03, 0.03, 0.03, 0.03, 0.05, 0.03, 0.04]
+    p_ref = [0.05, 0.05, 0.30, 0.05, 0.05, 0.05, 0.05, 0.30, 0.05, 0.05]
+    p_weak = [0.03, 0.03, 0.05, 0.03, 0.03, 0.03, 0.03, 0.70, 0.03, 0.04]
+
+    s_logits = logits_from_probs(p_ref).clone().detach().requires_grad_(True)
+    strong_logits = logits_from_probs(p_strong)
+    weak_logits = logits_from_probs(p_weak)
+    labels = torch.tensor([[-100, 2, 2]])
+
+    loss, n_pos, n_neg = copd_dual_branch_loss(s_logits, strong_logits, weak_logits, labels, top_k=10, margin_delta=0.05)
+    assert n_pos == 2 and n_neg == 2
+    loss.backward()
+    # Gradient descent (-grad) MUST push strong token 2 UP (grad < 0) and weak distractor token 7 DOWN (grad > 0)!
+    g = s_logits.grad[0, 0]
+    assert float(g[2]) < -0.05
+    assert float(g[7]) > 0.05
