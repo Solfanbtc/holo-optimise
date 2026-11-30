@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.weights is not None:
         w_sum = sum(args.weights) or 1.0
         norm_w = [w / w_sum for w in args.weights]
-        bw = {blk: norm_w for blk in BLOCK_NAMES}
+        bw = {blk: norm_w for blk in BLOCKS}
 
     merge_blockwise_ties(
         base_model_id=args.base,
