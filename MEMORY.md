@@ -1,6 +1,6 @@
 # MEMORY — Holo-Optimise (`Hcompany/Holo-3.1-0.8B` -> `70%+` ScreenSpot-Pro)
 
-*Dernière mise à jour : 30 nov. 2026 (`07h00` CET) — Branche `feat/arbiter-and-data`, PR #2 (`70` tests au vert).*
+*Dernière mise à jour : 30 nov. 2026 (`08h13` CET) — Branche `feat/arbiter-and-data`, PR #2 (`70` tests au vert).*
 
 ## 1. Objectif & Position actuelle
 - **Cible** : pousser `Hcompany/Holo-3.1-0.8B` (`Qwen3_5ForConditionalGeneration`, `vocab=248 320`, Apache 2.0) au maximum théorique de `800M` paramètres sur `ScreenSpot-Pro` (`n=1 581`), `OSWorld-G` (`n=470`) et `ScreenSpot-v2` (`n=379`), avec latence `< 150–350 ms/clic`.
@@ -17,7 +17,11 @@
   - **`Holo4-27B` `RecZoom`** : **`67,50 %`** (**`+12,00 pts`, `p = 7,2e-4`, Icônes `50,0 %` (+17,6 pts)**)
   - **`RLOO` `Pure RecZoom`** : **`67,00 %`** (**`+11,50 pts`, `p = 4,3e-4`, Texte `78,8 %`**)
   - **Routeur `2x 0.8B` (`Holo4-27B` + `Base`)** : **`69,00 %`** (`+13,50 pts`, union Oracle **`76,00 %`** = `+5,5 pts` au-dessus de `Holo-3.1-4B` `70,50 %` !).
-- **`ScreenSpot-Pro` COMPLET (`n = 1 581`)** : `50,79 %` -> **`59,46 %`** (`+8,67 pts`, `p = 3,67e-18`, `Base RecZoom v2`) ; **`v2opd27_qk75` + `Holo4-0.8B-Ultra` + Routeur Om Labs Zoom Consistency en cours d'exécution sur `1 581` !**
+- **`ScreenSpot-Pro` COMPLET (`n = 1 581`)** :
+  - Baseline `0.8B` : `50,79 %` (`1 866 ms`)
+  - **`v2opd27_qk75_reground` (mono-modèle `0.8B`!)** : **`61,54 %`** (**`+10,75 pts`, `p = 2,88e-24`, `813 ms` = `2,3x` plus rapide que base 1-passe !**, Icônes `38,25 %`, Texte `75,95 %`, bat `Base RecZoom v2` de `+2,09 pts`, `p = 0,0296`)
+  - **`Routeur 2x 0.8B` (`v2opd27_qk75_reground` + `Base RecZoom v2`)** : **`62,49 %`** (**`+11,70 pts`, `p = 3,73e-29`, Icônes `40,40 %` (+13,1 pts !), Texte `76,15 %`**) — **Union Oracle 4x `0.8B` = `71,73 %` (`1 134/1 581`) !**
+  - En cours sur GPU #2 (`L4`) : `full_sspro_v2opd27_qk75_zc` + `full_sspro_base08b_zc` avec signal géométrique Om Labs `Zoom Consistency` !
 
 ## 3. Modules ML codés & testés (`feat/arbiter-and-data`, `70` tests unitaires)
 - **Inférence & Routage** :
