@@ -39,14 +39,14 @@ from train.distill_multi_teacher import (
     parse_universal_teacher_coords,
 )
 
-# Empirically verified per-category specialist priors (from ScreenSpot-Pro cross-family audit).
+# Empirically verified per-category specialist priors (FULL ScreenSpot-Pro n=1,581 audit).
 DEFAULT_CATEGORY_PRIORS: dict[str, dict[str, float]] = {
-    "cad": {"kv_ground_8b": 0.84, "indeed_ui_32b": 0.79, "holo4_27b": 0.78, "holo_08b": 0.62},
-    "os": {"kv_ground_8b": 0.83, "indeed_ui_32b": 0.80, "holo4_27b": 0.78, "holo_08b": 0.64},
-    "creative": {"indeed_ui_32b": 0.84, "kv_ground_8b": 0.76, "holo4_27b": 0.78, "holo_08b": 0.62},
-    "scientific": {"indeed_ui_32b": 0.88, "kv_ground_8b": 0.79, "holo4_27b": 0.78, "holo_08b": 0.64},
-    "office": {"indeed_ui_32b": 0.86, "kv_ground_8b": 0.81, "holo4_27b": 0.79, "holo_08b": 0.66},
-    "dev": {"indeed_ui_32b": 0.82, "kv_ground_8b": 0.82, "holo4_27b": 0.79, "holo_08b": 0.62},
+    "cad": {"kv_ground_8b": 0.85, "indeed_ui_32b": 0.79, "holo4_27b": 0.78, "holo_08b": 0.62},
+    "dev": {"kv_ground_8b": 0.85, "indeed_ui_32b": 0.80, "holo4_27b": 0.79, "holo_08b": 0.62},
+    "os": {"indeed_ui_32b": 0.84, "kv_ground_8b": 0.79, "holo4_27b": 0.78, "holo_08b": 0.62},
+    "creative": {"indeed_ui_32b": 0.85, "kv_ground_8b": 0.77, "holo4_27b": 0.78, "holo_08b": 0.62},
+    "scientific": {"indeed_ui_32b": 0.87, "kv_ground_8b": 0.79, "holo4_27b": 0.79, "holo_08b": 0.64},
+    "office": {"indeed_ui_32b": 0.88, "kv_ground_8b": 0.84, "holo4_27b": 0.80, "holo_08b": 0.68},
 }
 
 

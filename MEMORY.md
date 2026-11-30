@@ -1,11 +1,11 @@
 # MEMORY — Holo-Optimise (`Hcompany/Holo-3.1-0.8B` -> `70%+` ScreenSpot-Pro)
 
-*Dernière mise à jour : 30 nov. 2026 (`15h16` CET) — Branche `feat/arbiter-and-data`, PR #2 (`94` tests au vert, commit `6ef04cd`).*
+*Dernière mise à jour : 1 déc. 2026 (`00h16` CET) — Branche `feat/arbiter-and-data`, PR #2 (`95` tests au vert).*
 
 ## 1. Objectif & Position actuelle
 - **Double cible** :
-  1. **`#1` mondial `< 1B` & Grounding UI Card H Company (6 benchmarks)** : pousser `Hcompany/Holo-3.1-0.8B` vers `69–74 %` sur `ScreenSpot-Pro` et `~78–80 %` de moyenne sur les 6 benchmarks H Company (`ScreenSpot-v2 1 272`, `WebClick 1 639`, `Showdown 557`, `GroundUI-1K 1 000`, `OSWorld-G 470`, `ScreenSpot-Pro 1 581`).
-  2. **Top 3 mondial absolu (`> 85,1 %`) sur `ScreenSpot-Pro`** via `HoloCascade` cross-familles (`KV-Ground-8B` + `Indeed-UI-32B` [`Qwen3-VL`] + `Holo4-27B` [`Qwen3.5`] + Unmarked Joint-Crop Finalizer).
+  1. **`#1` mondial `< 1B` & Grounding UI Card H Company (6 benchmarks)** : pousser `Hcompany/Holo-3.1-0.8B` vers `69–74 %` sur `ScreenSpot-Pro` et `~78–80 %` de moyenne sur les 6 benchmarks H Company (`ScreenSpot-v2 1 272`, `WebClick 1 634`, `Showdown 557`, `GroundUI-1K 1 000`, `OSWorld-G 470`, `ScreenSpot-Pro 1 581`).
+  2. **Top 3 mondial absolu (`> 85,1 %`) sur `ScreenSpot-Pro`** via `HoloCascade` cross-familles (`Indeed-UI-32B` + `KV-Ground-8B` + `Holo4-27B` + `Holo-0.8B` + Finalizer 4K natif `3840px`) — déjà à **`76,28 %`** (`p = 1,03e-4` vs `32B` solo `74,07 %`, **`1,45` appels moy.**, Union Oracle **`87,16 %`**, **`+49` victoires uniques du `0.8B`** !) avant même `Holo4-27B` et le Finalizer 4K !
 - **Second Brain Obsidian vivant** : `/Users/paul/vault/post-training/` + moteur RAG hybride `ptbrain` (`SQLite FTS5 BM25`, `< 5 ms`, `13` notes, `0` wikilink cassé).
 
 ## 2. Scoreboard vérifié (chiffres bruts `report.json` / `predictions.jsonl` sur Drive)
