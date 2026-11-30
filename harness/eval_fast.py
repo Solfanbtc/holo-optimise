@@ -31,6 +31,7 @@ from strategies.reddot_verifier import (
     score_reticle_crops_batch,
     select_verified_candidate,
 )
+from strategies.mbr_multimode import extract_global_modes, mbr_spatial_mode
 from strategies.reground_arbiter import (
     cluster_candidates_weighted,
     make_reground_patch,
@@ -152,6 +153,46 @@ def _batched_generate(
     return texts, lps, in_toks, out_toks, per_item_ms
 
 
+def _batched_sample_k(
+    model: Any,
+    processor: Any,
+    images: list[Image.Image],
+    instructions: list[str],
+    device: str,
+    *,
+    k: int = 6,
+    temperature: float = 0.70,
+) -> tuple[list[list[str]], list[int], list[int], float]:
+    """Generate K stochastic coordinate samples per image from ONE single cached visual prefill."""
+    import torch
+
+    inputs, prompt_len = _build_batch_inputs(processor, images, instructions, device)
+    t0 = time.perf_counter()
+    with torch.inference_mode():
+        gen = model.generate(
+            **inputs,
+            max_new_tokens=18,
+            do_sample=True,
+            temperature=temperature,
+            top_p=0.95,
+            num_return_sequences=k,
+        )
+    batch_ms = (time.perf_counter() - t0) * 1000.0
+    per_item_ms = batch_ms / max(len(images), 1)
+    seqs = gen[:, prompt_len:]
+    grouped: list[list[str]] = []
+    out_toks: list[int] = []
+    for i in range(len(images)):
+        sub = [
+            processor.decode(seqs[i * k + j], skip_special_tokens=True).strip()
+            for j in range(k)
+        ]
+        grouped.append(sub)
+        out_toks.append(int(seqs[i * k : (i + 1) * k].numel()))
+    in_toks = [int(inputs["attention_mask"][i].sum().item()) if "attention_mask" in inputs else prompt_len for i in range(len(images))]
+    return grouped, in_toks, out_toks, per_item_ms
+
+
 def _make_upscaled_crop(
     image: Image.Image,
     cx: float,
@@ -259,6 +300,118 @@ def run_fast_eval(
             zc_12_list: list[float | None] = [None] * len(batch_rows)
             zc_23_list: list[float | None] = [None] * len(batch_rows)
             p2_xy_list: list[tuple[float, float] | None] = [None] * len(batch_rows)
+
+            if mode == "zc_mbr_multimode":
+                # Breakthrough #1: KV-Cached K=6 Pass-1 Multi-Mode Exploration + 2D Spatial MBR Pass-3!
+                mm_indices = [
+                    i for i, (x, y) in enumerate(p1_xy)
+                    if x is not None and y is not None and lp1[i] < -0.05
+                ]
+                modes_by_item: dict[int, list[tuple[tuple[float, float], int]]] = {}
+                for i in range(len(batch_rows)):
+                    if p1_xy[i][0] is not None and lp1[i] >= -0.05:
+                        zc_12_list[i] = 1.0
+                        zc_23_list[i] = 1.0
+                if mm_indices:
+                    s_texts, s_in, s_out, s_ms = _batched_sample_k(
+                        model, processor, [images[i] for i in mm_indices], [instrs[i] for i in mm_indices],
+                        device, k=6, temperature=0.75,
+                    )
+                    for k_i, i in enumerate(mm_indices):
+                        w, h = images[i].size
+                        pts = [p1_xy[i]]
+                        for st in s_texts[k_i]:
+                            sx, sy = models.parse_coordinates(st, w, h)
+                            if sx is not None and sy is not None:
+                                pts.append((sx, sy))
+                        modes_by_item[i] = extract_global_modes(pts, (w, h), max_modes=2, min_secondary_frac=0.25)
+                        tot_in[i] += s_in[k_i]
+                        tot_out[i] += s_out[k_i]
+                        tot_ms[i] += s_ms
+                        passes[i] += 1
+
+                    # Pass 2 (0.50x @ 2.0x) on every extracted global mode (1 or 2 per item)
+                    m2_crops, m2_meta, m2_instrs = [], [], []
+                    for i in mm_indices:
+                        for m_idx, (m_xy, m_votes) in enumerate(modes_by_item[i]):
+                            up, box, cw, ch = _make_upscaled_crop(images[i], m_xy[0], m_xy[1], 0.50, 2.0)
+                            m2_crops.append(up)
+                            m2_meta.append((i, m_idx, m_xy, m_votes, box, cw, ch))
+                            m2_instrs.append(instrs[i])
+
+                    t2m, lp2m, in2m, out2m, ms2m = _batched_generate(model, processor, m2_crops, m2_instrs, device)
+                    m3_crops, m3_meta, m3_instrs = [], [], []
+                    for k_m, (i, m_idx, m_xy, m_votes, box, cw, ch) in enumerate(m2_meta):
+                        bx1, by1, _, _ = box
+                        w, h = images[i].size
+                        lx, ly = models.parse_coordinates(t2m[k_m], cw, ch)
+                        tot_in[i] += in2m[k_m]
+                        tot_out[i] += out2m[k_m]
+                        tot_ms[i] += ms2m
+                        passes[i] += 1
+                        if lx is not None and ly is not None and 0.04 * cw <= lx <= 0.96 * cw and 0.04 * ch <= ly <= 0.96 * ch:
+                            fx2 = max(0.0, min(float(w - 1), bx1 + lx))
+                            fy2 = max(0.0, min(float(h - 1), by1 + ly))
+                            zc12 = compute_zoom_consistency(m_xy, (fx2, fy2), box)
+                        else:
+                            fx2, fy2, zc12 = m_xy[0], m_xy[1], 0.0
+                        up3, box3, cw3, ch3 = _make_upscaled_crop(images[i], fx2, fy2, 0.25, 2.5)
+                        m3_crops.append(up3)
+                        m3_meta.append((i, m_idx, (fx2, fy2), zc12, lp2m[k_m], box3, cw3, ch3))
+                        m3_instrs.append(instrs[i])
+
+                    # Pass 3 (0.25x @ 2.5x) with KV-Cached K=6 2D Spatial MBR (KDE Peak) Decoding!
+                    t3_greedy, lp3_g, in3_g, out3_g, ms3_g = _batched_generate(model, processor, m3_crops, m3_instrs, device)
+                    t3_samp, in3_s, out3_s, ms3_s = _batched_sample_k(
+                        model, processor, m3_crops, m3_instrs, device, k=6, temperature=0.60
+                    )
+                    mode_results: dict[int, list[tuple[int, tuple[float, float], float, float, float, float]]] = {i: [] for i in mm_indices}
+                    for k_m, (i, m_idx, p2_xy, zc12, lp2_v, box3, cw3, ch3) in enumerate(m3_meta):
+                        bx1, by1, _, _ = box3
+                        w, h = images[i].size
+                        tot_in[i] += in3_g[k_m] + in3_s[k_m]
+                        tot_out[i] += out3_g[k_m] + out3_s[k_m]
+                        tot_ms[i] += ms3_g + ms3_s
+                        passes[i] += 1
+                        local_pts: list[tuple[float, float]] = []
+                        for txt_cand in [t3_greedy[k_m]] + t3_samp[k_m]:
+                            lx, ly = models.parse_coordinates(txt_cand, cw3, ch3)
+                            if lx is not None and ly is not None and 0.04 * cw3 <= lx <= 0.96 * cw3 and 0.04 * ch3 <= ly <= 0.96 * ch3:
+                                local_pts.append((lx, ly))
+                        mbr_local = mbr_spatial_mode(local_pts, (cw3, ch3), sigma_frac=0.035)
+                        if mbr_local is not None:
+                            fx3 = max(0.0, min(float(w - 1), bx1 + mbr_local[0]))
+                            fy3 = max(0.0, min(float(h - 1), by1 + mbr_local[1]))
+                            zc23 = compute_zoom_consistency(p2_xy, (fx3, fy3), box3)
+                            zc_tot = aggregate_zoom_consistency(zc12, zc23)
+                            conf3 = math.exp(max(-8.0, min(0.0, lp3_g[k_m])))
+                            mode_results[i].append((m_idx, (fx3, fy3), zc_tot, zc12, zc23, conf3))
+                        else:
+                            conf2 = math.exp(max(-8.0, min(0.0, lp2_v)))
+                            mode_results[i].append((m_idx, p2_xy, zc12 * 0.5, zc12, 0.0, conf2))
+
+                    for i in mm_indices:
+                        cands = mode_results[i]
+                        if not cands:
+                            continue
+                        best = max(
+                            cands,
+                            key=lambda c: 0.70 * c[2] + 0.30 * c[5] + (0.04 if c[0] == 0 else 0.0),
+                        )
+                        m_idx, b_xy, b_zc, b_zc12, b_zc23, b_conf = best
+                        if b_zc < 0.45 and p1_xy[i][0] is not None:
+                            final_xy[i] = p1_xy[i]
+                            final_lp[i] = lp1[i]
+                            zc_12_list[i] = b_zc12
+                            zc_23_list[i] = b_zc23
+                            raws[i] = f"{raws[i]} | P1_FALLBACK"
+                        else:
+                            final_xy[i] = b_xy
+                            final_lp[i] = math.log(max(b_conf, 1e-4))
+                            zc_12_list[i] = b_zc12
+                            zc_23_list[i] = b_zc23
+                            if m_idx > 0:
+                                raws[i] = f"{raws[i]} | MODE2_WIN"
 
             if mode in {
                 "recursive_zoom",
@@ -641,6 +794,7 @@ def main(argv: list[str] | None = None) -> int:
             "recursive_zoom_reground",
             "zoom_consistency",
             "zoom_consistency_quad",
+            "zc_mbr_multimode",
         ],
         default="baseline",
     )
