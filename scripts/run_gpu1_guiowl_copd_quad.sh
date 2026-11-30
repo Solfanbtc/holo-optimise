@@ -20,7 +20,6 @@ export PYTHONPATH="${REPO}"
 mkdir -p "${DRIVE_ROOT}" "${CKPT_ROOT}" "${HF_HOME}"
 
 if [ -f "${DRIVE_ROOT}/holo-optimise.tar.gz" ]; then
-  rm -rf "${REPO}"
   mkdir -p "${REPO}"
   tar -xzf "${DRIVE_ROOT}/holo-optimise.tar.gz" -C "${REPO}"
 fi
