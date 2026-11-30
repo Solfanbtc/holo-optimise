@@ -14,7 +14,8 @@ set -euo pipefail
 DRIVE_ROOT="/content/drive/MyDrive/holo-optimise-runs"
 CKPT_ROOT="${DRIVE_ROOT}/checkpoints"
 REPO="/content/Holo-optimise"
-export HF_HOME="${DRIVE_ROOT}/hf_cache"
+# Use local NVMe cache to avoid 0-byte Drive FUSE race conditions across concurrent Colab VMs
+export HF_HOME="/content/hf_cache"
 export PYTHONPATH="${REPO}"
 
 mkdir -p "${DRIVE_ROOT}" "${CKPT_ROOT}" "${HF_HOME}"
