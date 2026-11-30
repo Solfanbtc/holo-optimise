@@ -235,3 +235,38 @@ def test_quality_aware_prefix_gate_and_cross_tokenizer_soft_digit_kl() -> None:
     assert fused is not None and len(fused) == 1
     assert abs(sum(fused[0]) - 1.0) < 1e-4
     assert fused[0][0] > 0.65
+
+
+def test_icon_focal_weight_and_4k_finalizer_disagreement_collector() -> None:
+    from harness.run_holo_cascade_finalizer import (
+        collect_disagreement_cases,
+        compute_category_aware_prior,
+    )
+    from train.distill_v2_opd import icon_focal_sample_weight
+
+    # Tiny icon (< 0.15% screen) gets 2.5x focal boost vs large panel (1.0x).
+    assert icon_focal_sample_weight([100, 100, 120, 120], (1920, 1080), "icon") == 2.5
+    assert icon_focal_sample_weight([100, 100, 500, 300], (1920, 1080), "text") == 1.0
+
+    # Category-aware prior matches empirically proven CAD vs Scientific champions.
+    assert compute_category_aware_prior("kv_ground_8b", "cad") > compute_category_aware_prior("indeed_ui_32b", "cad")
+    assert compute_category_aware_prior("indeed_ui_32b", "scientific") > compute_category_aware_prior("kv_ground_8b", "scientific")
+
+    rows = [
+        {"id": "easy", "application": "Excel", "img_size": [1000, 800], "bbox": [100, 100, 120, 120]},
+        {"id": "hard", "application": "AutoCAD", "img_size": [1000, 800], "bbox": [500, 500, 520, 520]},
+    ]
+    specs = [
+        {"name": "indeed_ui_32b", "family": "qwen3_vl", "preds": {
+            "easy": {"pred_x": 110, "pred_y": 110, "zoom_consistency": 0.96},
+            "hard": {"pred_x": 100, "pred_y": 100, "zoom_consistency": 0.40},
+        }},
+        {"name": "kv_ground_8b", "family": "qwen3_vl", "preds": {
+            "easy": {"pred_x": 110, "pred_y": 110, "zoom_consistency": 0.95},
+            "hard": {"pred_x": 510, "pred_y": 510, "zoom_consistency": 0.45},
+        }},
+    ]
+    decisions, hard_cases = collect_disagreement_cases(rows, specs, tau_fast=0.90)
+    assert len(decisions) == 2
+    assert len(hard_cases) == 1
+    assert hard_cases[0]["row"]["id"] == "hard"
