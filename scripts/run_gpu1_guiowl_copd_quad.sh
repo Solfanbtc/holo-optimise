@@ -40,7 +40,19 @@ sync_run() {
 
 M_V2_27B_QK="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
 
-echo "=== [PHASE 1] Skipping retired zoom_consistency_quad (Dead End #11: -16.7 pts on non-abstaining quadrants) ==="
+echo "=== [PHASE 1] Benchmarking Breakthrough #1 (zc_mbr_multimode: KV-cached K=6 Multi-Mode + 2D MBR) ==="
+if [ ! -f "${DRIVE_ROOT}/sspro200_seed42_v2opd27_qk75_mbr_mm/report.json" ]; then
+  python3 -m harness.eval_fast --model "${M_V2_27B_QK}" --split screenspot_pro --allow-test --limit 200 --seed 42 --mode zc_mbr_multimode --batch-size 4 --run-id "sspro200_seed42_v2opd27_qk75_mbr_mm"
+  sync_run "sspro200_seed42_v2opd27_qk75_mbr_mm"
+fi
+if [ ! -f "${DRIVE_ROOT}/full_oswg_v2opd27_qk75_mbr_mm/report.json" ]; then
+  python3 -m harness.eval_fast --model "${M_V2_27B_QK}" --split osworld_g --allow-test --mode zc_mbr_multimode --batch-size 4 --run-id "full_oswg_v2opd27_qk75_mbr_mm"
+  sync_run "full_oswg_v2opd27_qk75_mbr_mm"
+fi
+if [ ! -f "${DRIVE_ROOT}/full_sspro_v2opd27_qk75_mbr_mm/report.json" ]; then
+  python3 -m harness.eval_fast --model "${M_V2_27B_QK}" --split screenspot_pro --allow-test --mode zc_mbr_multimode --batch-size 4 --run-id "full_sspro_v2opd27_qk75_mbr_mm"
+  sync_run "full_sspro_v2opd27_qk75_mbr_mm"
+fi
 
 echo "=== [PHASE 2] Cross-Tokenizer Data-Space Relabeling with mPLUG/GUI-Owl-1.5-32B-Instruct (80.3% SS-Pro) ==="
 TRAIN_RAW="${REPO}/data/train/clean_mix.jsonl"

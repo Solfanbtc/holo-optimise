@@ -163,33 +163,36 @@ def _batched_sample_k(
     k: int = 6,
     temperature: float = 0.70,
 ) -> tuple[list[list[str]], list[int], list[int], float]:
-    """Generate K stochastic coordinate samples per image from ONE single cached visual prefill."""
+    """Generate K stochastic coordinate samples per image from ONE single cached visual prefill.
+
+    Runs 1 image at a time so `num_return_sequences=k` never duplicates multiple 4K KV caches
+    simultaneously (prevents OOM on 22GB L4 while still reusing the single visual prefill!).
+    """
     import torch
 
-    inputs, prompt_len = _build_batch_inputs(processor, images, instructions, device)
+    grouped: list[list[str]] = []
+    in_toks: list[int] = []
+    out_toks: list[int] = []
     t0 = time.perf_counter()
-    with torch.inference_mode():
-        gen = model.generate(
-            **inputs,
-            max_new_tokens=18,
-            do_sample=True,
-            temperature=temperature,
-            top_p=0.95,
-            num_return_sequences=k,
-        )
+    for im, instr in zip(images, instructions):
+        inputs, prompt_len = _build_batch_inputs(processor, [im], [instr], device)
+        with torch.inference_mode():
+            gen = model.generate(
+                **inputs,
+                max_new_tokens=18,
+                do_sample=True,
+                temperature=temperature,
+                top_p=0.95,
+                num_return_sequences=k,
+            )
+        seqs = gen[:, prompt_len:]
+        sub = [processor.decode(seqs[j], skip_special_tokens=True).strip() for j in range(k)]
+        grouped.append(sub)
+        in_toks.append(int(inputs["attention_mask"][0].sum().item()) if "attention_mask" in inputs else prompt_len)
+        out_toks.append(int(seqs.numel()))
+        del inputs, gen, seqs
     batch_ms = (time.perf_counter() - t0) * 1000.0
     per_item_ms = batch_ms / max(len(images), 1)
-    seqs = gen[:, prompt_len:]
-    grouped: list[list[str]] = []
-    out_toks: list[int] = []
-    for i in range(len(images)):
-        sub = [
-            processor.decode(seqs[i * k + j], skip_special_tokens=True).strip()
-            for j in range(k)
-        ]
-        grouped.append(sub)
-        out_toks.append(int(seqs[i * k : (i + 1) * k].numel()))
-    in_toks = [int(inputs["attention_mask"][i].sum().item()) if "attention_mask" in inputs else prompt_len for i in range(len(images))]
     return grouped, in_toks, out_toks, per_item_ms
 
 
