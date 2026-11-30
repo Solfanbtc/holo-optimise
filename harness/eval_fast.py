@@ -39,7 +39,9 @@ from strategies.reground_arbiter import (
 from strategies.zoom_consistency import (
     aggregate_zoom_consistency,
     compute_zoom_consistency,
+    make_four_quadrant_crops,
     needs_uncertainty_recovery,
+    select_quadrant_winner,
 )
 from strategies.trained_zoom import compute_crop_box
 
@@ -264,6 +266,7 @@ def run_fast_eval(
                 "recursive_zoom_tournament",
                 "recursive_zoom_reground",
                 "zoom_consistency",
+                "zoom_consistency_quad",
             }:
                 cand_lists: list[list[tuple[float, float]]] = [
                     [(x, y)] if (x is not None and y is not None) else [] for x, y in p1_xy
@@ -271,11 +274,21 @@ def run_fast_eval(
                 staged_cands: list[list[tuple[float, float, int]]] = [
                     [(x, y, 0)] if (x is not None and y is not None) else [] for x, y in p1_xy
                 ]
-                # Pass 2: 0.50x crop upscaled 2.0x (skip ultra-confident Pass 1 clicks!)
+                # Pass 2: 0.50x crop upscaled 2.0x.
+                # In `zoom_consistency_quad`, skip tight zoom on ultra-confident Pass 1 clicks (`lp1 >= -0.04`)
+                # to preserve large panels (>1% screen area) where 0.25x zoom loses global context (-20 pts)!
                 p2_indices = [
                     i for i, (x, y) in enumerate(p1_xy)
-                    if x is not None and y is not None and (mode == "zoom_consistency" or lp1[i] < p1_threshold)
+                    if x is not None and y is not None and (
+                        (mode == "zoom_consistency")
+                        or (mode == "zoom_consistency_quad" and lp1[i] < -0.04)
+                        or (mode not in {"zoom_consistency", "zoom_consistency_quad"} and lp1[i] < p1_threshold)
+                    )
                 ]
+                for i in range(len(batch_rows)):
+                    if mode == "zoom_consistency_quad" and p1_xy[i][0] is not None and lp1[i] >= -0.04:
+                        zc_12_list[i] = 1.0
+                        zc_23_list[i] = 1.0
                 p2_crops, p2_boxes, p2_dims, p2_instrs = [], [], [], []
                 for i in p2_indices:
                     up, box, cw, ch = _make_upscaled_crop(images[i], p1_xy[i][0], p1_xy[i][1], 0.50, 2.0)
@@ -316,12 +329,12 @@ def run_fast_eval(
                             cand_lists[i].append((fx, fy))
                             staged_cands[i].append((fx, fy, 1))
                             # Om Labs + DiMo-GUI uncertainty recovery when Pass 2 jumped far from Pass 1!
-                            if mode == "zoom_consistency" and needs_uncertainty_recovery(zc12, tau_recover=0.65):
+                            if mode in {"zoom_consistency", "zoom_consistency_quad"} and needs_uncertainty_recovery(zc12, tau_recover=0.65):
                                 rec_indices.append(i)
                             else:
                                 # Early stop if Pass 2 is already confident OR converged tightly with Pass 1!
                                 converged = math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) <= 0.012 * diag
-                                if mode == "zoom_consistency":
+                                if mode in {"zoom_consistency", "zoom_consistency_quad"}:
                                     if not (zc12 >= 0.96 and lp2[k] >= -0.06):
                                         p3_indices.append(i)
                                 elif not converged and lp2[k] < p2_threshold:
@@ -410,6 +423,78 @@ def run_fast_eval(
                             staged_cands[i].append((fx3, fy3, stg))
                         elif stg == 3 and zc_23_list[i] is None:
                             zc_23_list[i] = 0.0
+
+                # Surgical 4-Quadrant Global Search ONLY on the ~18% hard tail where `zc < 0.85`!
+                if mode == "zoom_consistency_quad":
+                    quad_targets = [
+                        i for i in range(len(batch_rows))
+                        if aggregate_zoom_consistency(zc_12_list[i], zc_23_list[i]) < 0.85
+                    ]
+                    if quad_targets:
+                        q_crops, q_meta, q_instrs = [], [], []
+                        for i in quad_targets:
+                            for up_q, box_q, bw_q, bh_q in make_four_quadrant_crops(images[i], frac=0.58, upscale=1.8):
+                                q_crops.append(up_q)
+                                q_meta.append((i, box_q, bw_q, bh_q))
+                                q_instrs.append(instrs[i])
+                        tq, lpq, inq, outq, msq = _batched_generate(model, processor, q_crops, q_instrs, device)
+                        # Group top-2 valid quadrant predictions per hard item for tight 0.25x ZC verification
+                        per_item_q: dict[int, list[tuple[float, tuple[float, float]]]] = {i: [] for i in quad_targets}
+                        for k, (i, box_q, bw_q, bh_q) in enumerate(q_meta):
+                            bx1, by1, _, _ = box_q
+                            w, h = images[i].size
+                            lx, ly = models.parse_coordinates(tq[k], bw_q, bh_q)
+                            tot_in[i] += inq[k]
+                            tot_out[i] += outq[k]
+                            tot_ms[i] += msq
+                            passes[i] += 1
+                            if (
+                                lx is not None and ly is not None
+                                and 0.03 * bw_q <= lx <= 0.97 * bw_q
+                                and 0.03 * bh_q <= ly <= 0.97 * bh_q
+                            ):
+                                fx = max(0.0, min(float(w - 1), bx1 + lx))
+                                fy = max(0.0, min(float(h - 1), by1 + ly))
+                                per_item_q[i].append((lpq[k], (fx, fy)))
+
+                        # Verify top-2 quadrant candidates per item with 0.25x@2.5x tight crop to compute true geometric zc_q!
+                        qv_crops, qv_meta, qv_instrs = [], [], []
+                        for i in quad_targets:
+                            top2 = sorted(per_item_q[i], key=lambda x: x[0], reverse=True)[:2]
+                            for lp_c, (fx, fy) in top2:
+                                up_t, box_t, cw_t, ch_t = _make_upscaled_crop(images[i], fx, fy, 0.25, 2.5)
+                                qv_crops.append(up_t)
+                                qv_meta.append((i, (fx, fy), lp_c, box_t, cw_t, ch_t))
+                                qv_instrs.append(instrs[i])
+                        if qv_crops:
+                            tqv, lpqv, inqv, outqv, msqv = _batched_generate(model, processor, qv_crops, qv_instrs, device)
+                            verified_by_item: dict[int, list[tuple[tuple[float, float], float, float]]] = {i: [] for i in quad_targets}
+                            for k, (i, prev_xy, _, box_t, cw_t, ch_t) in enumerate(qv_meta):
+                                bx1, by1, _, _ = box_t
+                                w, h = images[i].size
+                                lx, ly = models.parse_coordinates(tqv[k], cw_t, ch_t)
+                                tot_in[i] += inqv[k]
+                                tot_out[i] += outqv[k]
+                                tot_ms[i] += msqv
+                                passes[i] += 1
+                                if lx is not None and ly is not None and 0.04 * cw_t <= lx <= 0.96 * cw_t and 0.04 * ch_t <= ly <= 0.96 * ch_t:
+                                    fx3 = max(0.0, min(float(w - 1), bx1 + lx))
+                                    fy3 = max(0.0, min(float(h - 1), by1 + ly))
+                                    zc_q = compute_zoom_consistency(prev_xy, (fx3, fy3), box_t)
+                                    conf_q = math.exp(max(-8.0, min(0.0, lpqv[k])))
+                                    verified_by_item[i].append(((fx3, fy3), zc_q, conf_q))
+                            for i in quad_targets:
+                                orig_zc = aggregate_zoom_consistency(zc_12_list[i], zc_23_list[i])
+                                orig_conf = math.exp(max(-8.0, min(0.0, final_lp[i])))
+                                best_xy, best_zc, best_conf, replaced = select_quadrant_winner(
+                                    final_xy[i], orig_zc, orig_conf, verified_by_item[i]
+                                )
+                                if replaced and best_xy is not None:
+                                    final_xy[i] = best_xy
+                                    final_lp[i] = math.log(max(best_conf, 1e-4))
+                                    zc_12_list[i] = best_zc
+                                    zc_23_list[i] = best_zc
+                                    raws[i] = f"{raws[i]} | QUAD_RESCUE"
 
                 # Native In-Distribution Self-Consistency Re-Grounding Arbiter
                 if mode == "recursive_zoom_reground":
@@ -555,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
             "recursive_zoom_tournament",
             "recursive_zoom_reground",
             "zoom_consistency",
+            "zoom_consistency_quad",
         ],
         default="baseline",
     )

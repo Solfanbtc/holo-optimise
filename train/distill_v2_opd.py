@@ -344,7 +344,14 @@ def train_opd_v2(
             ow, oh = orig.size
             image = _downscale(orig, max_image_edge)
             t_image = _downscale(add_visual_spotlight(orig, bbox), max_image_edge)
-            target_json = data_builder.format_holo_target(bbox, [ow, oh], style="json")
+            # Support verified Data-Space teacher click coordinates (e.g. GUI-Owl-1.5-32B) when present!
+            if row.get("teacher_click_xy") and not use_zoom_crop:
+                tcx, tcy = row["teacher_click_xy"]
+                nx = max(0, min(1000, int(round((float(tcx) / max(ow, 1)) * 1000.0))))
+                ny = max(0, min(1000, int(round((float(tcy) / max(oh, 1)) * 1000.0))))
+                target_json = f'{{"x":{nx},"y":{ny}}}'
+            else:
+                target_json = data_builder.format_holo_target(bbox, [ow, oh], style="json")
 
             def _make_prompt(im_obj):
                 return [

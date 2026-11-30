@@ -87,6 +87,75 @@ def should_fast_accept(
     return float(zc_score) >= tau_zc and float(confidence) >= tau_conf
 
 
+def make_four_quadrant_crops(
+    image: Any,
+    *,
+    frac: float = 0.58,
+    upscale: float = 1.8,
+    max_edge: int = 1920,
+) -> list[tuple[Any, tuple[int, int, int, int], int, int]]:
+    """Generate 4 overlapping (TL, TR, BL, BR) upscaled quadrant crops for zc < 0.85 global recovery.
+
+    Default `frac=0.58` gives a 16% overlap band across both centerlines so UI elements near
+    midlines are never sliced in half.
+    """
+    from PIL import Image
+
+    w, h = image.size
+    cw = max(128, min(w, int(round(w * frac))))
+    ch = max(128, min(h, int(round(h * frac))))
+    boxes = [
+        (0, 0, cw, ch),                  # Top-Left
+        (w - cw, 0, w, ch),              # Top-Right
+        (0, h - ch, cw, h),              # Bottom-Left
+        (w - cw, h - ch, w, h),          # Bottom-Right
+    ]
+    out: list[tuple[Any, tuple[int, int, int, int], int, int]] = []
+    for bx1, by1, bx2, by2 in boxes:
+        crop = image.crop((bx1, by1, bx2, by2)).convert("RGB")
+        bw, bh = crop.size
+        eff = min(upscale, max_edge / max(bw, bh, 1))
+        if eff > 1.05:
+            up = crop.resize((max(32, int(round(bw * eff))), max(32, int(round(bh * eff)))), Image.Resampling.LANCZOS)
+        else:
+            up = crop
+        out.append((up, (bx1, by1, bx2, by2), bw, bh))
+    return out
+
+
+def select_quadrant_winner(
+    orig_xy: tuple[float, float] | None,
+    orig_zc: float,
+    orig_conf: float,
+    quad_candidates: list[tuple[tuple[float, float], float, float]],
+    *,
+    w_zc: float = 0.70,
+    w_conf: float = 0.30,
+    orig_prior: float = 0.04,
+) -> tuple[tuple[float, float] | None, float, float, bool]:
+    """Compare original low-zc prediction against verified quadrant candidates `(xy, zc_q, conf_q)`.
+
+    Returns `(best_xy, best_zc, best_conf, replaced_by_quad)`.
+    """
+    best_xy = orig_xy
+    best_zc = float(orig_zc)
+    best_conf = float(orig_conf)
+    best_score = (w_zc * best_zc + w_conf * best_conf + orig_prior) if orig_xy is not None else -1e18
+    replaced = False
+
+    for q_xy, q_zc, q_conf in quad_candidates:
+        if q_xy is None or q_xy[0] is None or q_xy[1] is None:
+            continue
+        sc = w_zc * float(q_zc) + w_conf * float(q_conf)
+        if sc > best_score:
+            best_score = sc
+            best_xy = q_xy
+            best_zc = float(q_zc)
+            best_conf = float(q_conf)
+            replaced = True
+    return best_xy, best_zc, best_conf, replaced
+
+
 def select_best_specialist(
     candidates: list[dict[str, Any]],
     img_size: tuple[int, int] | list[int],
