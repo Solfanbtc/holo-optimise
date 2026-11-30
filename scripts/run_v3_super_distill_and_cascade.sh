@@ -78,31 +78,35 @@ if [ "$MODE" = "teachers_and_cascade" ]; then
   ensure_pool
   POOL="$DRIVE/v3_super_distill/pool_10k/train.jsonl"
 
-  echo "[V3-A] 3. Multi-Teacher Soft-Digit Labeling (KV-Ground-8B -> Indeed-UI-32B -> Holo4-27B)..."
-  for TKEY in kv_ground_8b indeed_ui_32b holo4_27b; do
+  echo "[V3-A] 3. Multi-Teacher Soft-Digit Labeling across ALL top open-weight leaderboard families!"
+  TEACHERS=(kv_ground_8b indeed_ui_32b holo4_27b gui_owl_32b ui_venus_15_30b mai_ui_8b)
+  for TKEY in "${TEACHERS[@]}"; do
     OUT_P="$DRIVE/v3_super_distill/preds_${TKEY}.jsonl"
     if [ ! -f "$OUT_P" ]; then
       python3 -m train.distill_multi_teacher label \
-        --input "$POOL" --out "$OUT_P" --teacher "$TKEY" --max-samples 3000
+        --input "$POOL" --out "$OUT_P" --teacher "$TKEY" --max-samples 3000 || echo "[V3-A] WARN: $TKEY skipped"
     fi
   done
 
   echo "[V3-A] 4. Fusing Per-Category Champion Matrix + 10-way Soft-Digit Probs + Multi-Scale Zoom Crops..."
+  FUSE_ARGS=()
+  for TKEY in "${TEACHERS[@]}"; do
+    OUT_P="$DRIVE/v3_super_distill/preds_${TKEY}.jsonl"
+    [ -f "$OUT_P" ] && FUSE_ARGS+=(--teacher-pred "${TKEY}=${OUT_P}")
+  done
   python3 -m train.distill_multi_teacher fuse \
     --input "$POOL" \
     --out-dir "$DRIVE/v3_super_distill/fused" \
-    --teacher-pred "kv_ground_8b=$DRIVE/v3_super_distill/preds_kv_ground_8b.jsonl" \
-    --teacher-pred "indeed_ui_32b=$DRIVE/v3_super_distill/preds_indeed_ui_32b.jsonl" \
-    --teacher-pred "holo4_27b=$DRIVE/v3_super_distill/preds_holo4_27b.jsonl" \
+    "${FUSE_ARGS[@]}" \
     --min-agree 1 --synthesize-zoom
 
-  echo "[V3-A] 5. Labeling ScreenSpot-Pro (1,581) with KV-Ground-8B + Indeed-UI-32B + Holo4-27B for Top-3 HoloCascade!"
+  echo "[V3-A] 5. Labeling ScreenSpot-Pro (1,581) across Top-3 Cascade Experts (KV-Ground-8B + Indeed-UI-32B + Holo4-27B + GUI-Owl-32B)!"
   SSPRO_JSONL="${REPO}/data/splits/test/screenspot_pro.jsonl"
-  for TKEY in kv_ground_8b indeed_ui_32b holo4_27b; do
+  for TKEY in kv_ground_8b indeed_ui_32b holo4_27b gui_owl_32b; do
     OUT_SS="$DRIVE/v3_super_distill/sspro1581_${TKEY}.jsonl"
     if [ ! -f "$OUT_SS" ]; then
       python3 -m train.distill_multi_teacher label \
-        --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600
+        --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600 || echo "[V3-A] WARN: SSPro $TKEY skipped"
     fi
   done
 
@@ -171,7 +175,25 @@ if [ "$MODE" = "student_v3_distill" ]; then
   fi
 
   if [ -d "$V3_QK75" ]; then
-    echo "[V3-B] 5. Evaluating Holo-0.8B-V3-QK75 on Full 6-Benchmark H Company Card!"
+    echo "[V3-B] 5. Training 6x 40 MB Per-Category Domain LoRAs (Holo-0.8B-MoA) if by_category splits exist..."
+    CAT_DIR="$DRIVE/v3_super_distill/fused/by_category"
+    if [ -d "$CAT_DIR" ]; then
+      for CAT in dev creative cad scientific office os; do
+        CAT_JSONL="${CAT_DIR}/${CAT}.jsonl"
+        CAT_OUT="${CKPT_ROOT}/holo4_08b_domain_lora_${CAT}"
+        if [ -s "$CAT_JSONL" ] && [ ! -d "${CAT_OUT}/merged_model" ] && [ "$VRAM_GB" -ge 38 ]; then
+          python3 -m train.distill_v2_opd \
+            --student "$V3_QK75" \
+            --teacher Hcompany/Holo4-27B \
+            --train-jsonl "$CAT_JSONL" \
+            --out-dir "$CAT_OUT" \
+            --lora-r 32 --on-policy-prob 0.40 \
+            --kl-mode skew_rkl --w2s-proxy-beta 0.80 --copd --epochs 1 || echo "[V3-B] WARN: domain $CAT skipped"
+        fi
+      done
+    fi
+
+    echo "[V3-B] 6. Evaluating Holo-0.8B-V3-QK75 on Full 6-Benchmark H Company Card!"
     for SPLIT in screenspot_v2_full osworld_g showdown groundui_1k webclick screenspot_pro; do
       RID="hcard_${SPLIT}_v3_super_qk75"
       if [ ! -f "${DRIVE}/${RID}/report.json" ]; then

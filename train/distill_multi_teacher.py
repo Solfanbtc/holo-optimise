@@ -85,7 +85,7 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-# Canonical open-weight frontier teachers and their prompt families.
+# Canonical open-weight frontier teachers covering ALL top families on the ScreenSpot-Pro leaderboard.
 TEACHER_REGISTRY: dict[str, dict[str, str]] = {
     "indeed_ui_32b": {
         "repo": "intelligence-indeed/Indeed-UI-32B",
@@ -107,7 +107,43 @@ TEACHER_REGISTRY: dict[str, dict[str, str]] = {
         "repo": "Hcompany/Holo4-35B-A3B",
         "family": "holo_qwen35",
     },
+    "ui_venus_2_9b": {
+        "repo": "inclusionAI/UI-Venus-2-9B",
+        "family": "holo_qwen35",
+    },
+    "ui_venus_15_30b": {
+        "repo": "inclusionAI/UI-Venus-1.5-30B-A3B",
+        "family": "gui_owl",
+    },
+    "mai_ui_8b": {
+        "repo": "Tongyi-MAI/MAI-UI-8B",
+        "family": "gui_owl",
+    },
+    "holo2_30b_a3b": {
+        "repo": "Hcompany/Holo2-30B-A3B",
+        "family": "holo_qwen35",
+    },
 }
+
+
+def parse_universal_teacher_coords(text: str, img_w: int, img_h: int) -> tuple[float | None, float | None]:
+    """Parse [0, 1000] coordinates from GUI-Owl / Indeed-UI / KV-Ground / MAI-UI / UI-Venus outputs."""
+    import re
+
+    px, py = parse_gui_owl_coords(text, img_w, img_h)
+    if px is not None and py is not None:
+        return px, py
+    # Fallback for `[x, y]` or `(x, y)` or `<point>x y</point>` formats emitted by UI-Venus / MAI-UI.
+    for pat in (
+        r'[\[\(]\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*[\]\)]',
+        r'<point>\s*(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*</point>',
+    ):
+        m = re.search(pat, text or "")
+        if m:
+            nx, ny = float(m.group(1)), float(m.group(2))
+            if 0.0 <= nx <= 1000.0 and 0.0 <= ny <= 1000.0:
+                return (nx / 1000.0) * img_w, (ny / 1000.0) * img_h
+    return None, None
 
 
 def infer_domain_category(row: dict[str, Any]) -> str:
@@ -531,10 +567,12 @@ def run_single_teacher_labeler(
                 digit_probs_row.append([round(float(v), 5) for v in d_p])
 
         if family == "gui_owl":
-            px, py = parse_gui_owl_coords(gen_text, ow, oh)
+            px, py = parse_universal_teacher_coords(gen_text, ow, oh)
         else:
             parsed = parse_holo_output(gen_text, ow, oh)
             px, py = parsed.get("x"), parsed.get("y")
+            if px is None or py is None:
+                px, py = parse_universal_teacher_coords(gen_text, ow, oh)
 
         ok = (px is not None and py is not None and metrics.point_in_bbox(px, py, row["bbox"]))
         if ok:
