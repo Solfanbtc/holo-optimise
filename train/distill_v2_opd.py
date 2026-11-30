@@ -30,13 +30,18 @@ def digit_position_weights(token_strs: list[str]) -> list[float]:
     - Hundreds digit error = 100px -> weight 10.0
     - Tens digit error     = 10px  -> weight 3.0
     - Ones digit error     = 1px   -> weight 1.0
-    - JSON syntax tokens   -> weight 0.5
+    - JSON key/delim tokens ('x', 'y', '":', ',"') -> weight 2.0 (prevents key drift like `":":` on MoE teachers)
+    - Other syntax tokens  -> weight 0.8
     Normalized so mean weight == 1.0 to keep LR scale stable.
     """
     n = len(token_strs)
     if n == 0:
         return []
-    weights = [0.5] * n
+    weights = [0.8] * n
+    for idx, tok in enumerate(token_strs):
+        st = tok.strip()
+        if st in {"x", "y", '"x"', '"y"', ',"', '":', ',"y":', ',"y"', 'y":', 'x":'}:
+            weights[idx] = 2.0
     # Find contiguous runs of pure-digit tokens (Qwen3.5 tokenizes digits individually or in small groups).
     i = 0
     while i < n:

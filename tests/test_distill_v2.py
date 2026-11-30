@@ -22,6 +22,8 @@ def test_digit_position_weights_assigns_10_3_1_hierarchy():
     assert w[4] / w[5] == pytest.approx(3.0, rel=1e-4)
     # For 2-digit '61': tens ('6') = 3x ones ('1')
     assert w[9] / w[10] == pytest.approx(3.0, rel=1e-4)
+    # JSON key tokens ('x', 'y', ',"', '":') are protected above bare punctuation (prevents MoE key drift)
+    assert w[7] > w[0] and w[7] > w[5]
 
 
 def test_weighted_opd_loss_reverse_kl_zero_when_identical_and_differentiable():
