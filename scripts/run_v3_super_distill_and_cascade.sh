@@ -78,13 +78,15 @@ BASE_CHAMP="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
 if [ "$MODE" = "teachers_and_cascade" ]; then
   ensure_benchmarks
 
-  echo "[V3-A] 1. GPU-FIRST: Labeling ScreenSpot-Pro (1,581) across Top-3 Cascade Experts!"
+  echo "[V3-A] 1. GPU-FIRST: Labeling ScreenSpot-Pro (1,581) across Top-3 Cascade Experts (auto-cleaning HF cache between teachers)!"
   SSPRO_JSONL="${REPO}/data/splits/test/screenspot_pro.jsonl"
   for TKEY in kv_ground_8b indeed_ui_32b holo4_27b gui_owl_32b; do
     OUT_SS="$DRIVE/v3_super_distill/sspro1581_${TKEY}.jsonl"
     if [ ! -f "$OUT_SS" ]; then
+      rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
       python3 -m train.distill_multi_teacher label \
         --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600 --eval-split || echo "[V3-A] WARN: SSPro $TKEY skipped"
+      rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
     fi
   done
 
@@ -92,13 +94,15 @@ if [ "$MODE" = "teachers_and_cascade" ]; then
   ensure_local_pool
   POOL="${LOCAL_POOL}/train.jsonl"
 
-  echo "[V3-A] 3. Multi-Teacher Soft-Digit Labeling across ALL 6 open-weight leaderboard families!"
+  echo "[V3-A] 3. Multi-Teacher Soft-Digit Labeling across ALL 6 open-weight leaderboard families (auto-cleaning HF cache)!"
   TEACHERS=(kv_ground_8b indeed_ui_32b holo4_27b gui_owl_32b ui_venus_15_30b mai_ui_8b)
   for TKEY in "${TEACHERS[@]}"; do
     OUT_P="$DRIVE/v3_super_distill/preds_${TKEY}.jsonl"
     if [ ! -f "$OUT_P" ]; then
+      rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
       python3 -m train.distill_multi_teacher label \
         --input "$POOL" --out "$OUT_P" --teacher "$TKEY" --max-samples 2500 || echo "[V3-A] WARN: $TKEY skipped"
+      rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
     fi
   done
 
