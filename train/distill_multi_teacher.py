@@ -459,6 +459,22 @@ def fuse_multi_teacher_dataset(
     return summary
 
 
+def _should_use_4bit(teacher_key: str, repo: str, load_4bit: bool, device: str) -> bool:
+    """Use native bf16 on 80GB A100 (2.5-3x faster than NF4!) unless model exceeds VRAM."""
+    if not load_4bit or device != "cuda":
+        return False
+    import torch
+
+    vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+    low_name = f"{teacher_key} {repo}".lower()
+    is_small = any(tag in low_name for tag in ("8b", "9b", "7b", "4b", "0.8b"))
+    if is_small and vram_gb >= 22.0:
+        return False  # 8B in native bf16 = ~16GB -> fits on L4 & A100, 3x faster than 4-bit!
+    if vram_gb >= 74.0 and not any(tag in low_name for tag in ("72b", "235b")):
+        return False  # 27B-32B in native bf16 = 54-64GB -> fits on A100-80GB, 2.5x faster!
+    return True
+
+
 def run_single_teacher_labeler(
     input_jsonl: Path,
     out_preds_jsonl: Path,
@@ -469,13 +485,16 @@ def run_single_teacher_labeler(
     load_4bit: bool = True,
     max_image_edge: int = 1920,
     eval_split: bool = False,
+    zoom_in: bool = False,
+    zoom_crop_frac: float = 0.45,
 ) -> dict[str, Any]:
-    """Run one frontier open-weight teacher on clean anti-contaminated training rows (or eval split)."""
+    """Run one frontier open-weight teacher on clean training rows or eval split (+ optional 2-pass Zoom-In & zc)."""
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
     from harness.models import parse_coordinates
     from strategies.baseline import SYSTEM_PROMPT
+    from strategies.zoom_consistency import compute_zoom_consistency
 
     meta = TEACHER_REGISTRY.get(teacher_key, {"repo": teacher_repo or teacher_key, "family": "gui_owl"})
     repo = teacher_repo or meta["repo"]
@@ -491,12 +510,31 @@ def run_single_teacher_labeler(
     if not rows:
         raise RuntimeError(f"[multi_teacher:{teacher_key}] Zero rows remaining in {input_jsonl}")
 
+    # Auto-resume from partial file on Drive so zero GPU compute is ever lost!
+    preds: list[dict[str, Any]] = []
+    done_ids: set[str] = set()
+    if out_preds_jsonl.exists() and out_preds_jsonl.stat().st_size > 0:
+        existing = data.load_jsonl(out_preds_jsonl)
+        for rec in existing:
+            preds.append(rec)
+            done_ids.add(str(rec["id"]))
+        if len(done_ids) >= len(rows):
+            hits = sum(1 for r in preds if r.get("hit"))
+            print(f"[multi_teacher:{teacher_key}] Already complete ({len(preds)}/{len(rows)}, acc={hits/max(len(preds),1):.1%}).", flush=True)
+            return {"teacher": teacher_key, "repo": repo, "n": len(preds), "hits": hits, "acc": hits / max(len(preds), 1)}
+        print(f"[multi_teacher:{teacher_key}] Resuming from {len(done_ids)}/{len(rows)} saved rows.", flush=True)
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    use_4bit = _should_use_4bit(teacher_key, repo, load_4bit, device)
+    print(f"[multi_teacher:{teacher_key}] Loading {repo} (family={family}, 4bit={use_4bit}, zoom_in={zoom_in})...", flush=True)
     processor = AutoProcessor.from_pretrained(repo)
 
-    load_kwargs: dict[str, Any] = {"device_map": "auto" if device == "cuda" else None}
-    if load_4bit and device == "cuda":
+    load_kwargs: dict[str, Any] = {
+        "device_map": "auto" if device == "cuda" else None,
+        "attn_implementation": "sdpa",
+    }
+    if use_4bit:
         from transformers import BitsAndBytesConfig
         load_kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True,
@@ -521,19 +559,7 @@ def run_single_teacher_labeler(
     digit_id_set = set(digit_ids)
     digit_ids_t = torch.tensor(digit_ids, device=device, dtype=torch.long)
 
-    preds: list[dict[str, Any]] = []
-    hits = 0
-    for idx, row in enumerate(rows, 1):
-        img_p = Path(row["image_path"])
-        if not img_p.exists():
-            img_p = data.REPO / img_p
-        if not img_p.exists():
-            continue
-        with Image.open(img_p) as im:
-            raw_im = im.convert("RGB")
-        ow, oh = raw_im.size
-        im_in = _downscale(raw_im, max_image_edge)
-
+    def _infer_one(im_in: Image.Image, instr: str, w_ref: int, h_ref: int, capture_probs: bool):
         if family == "gui_owl":
             messages = [
                 {"role": "system", "content": [{"type": "text", "text": GUI_OWL_SYSTEM_PROMPT}]},
@@ -541,7 +567,7 @@ def run_single_teacher_labeler(
                     "role": "user",
                     "content": [
                         {"type": "image", "image": im_in},
-                        {"type": "text", "text": f"Click the UI element described as: {row['instruction']}"},
+                        {"type": "text", "text": f"Click the UI element described as: {instr}"},
                     ],
                 },
             ]
@@ -553,7 +579,7 @@ def run_single_teacher_labeler(
                     "role": "user",
                     "content": [
                         {"type": "image", "image": im_in},
-                        {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
+                        {"type": "text", "text": f"Locate the UI element for: {instr}"},
                     ],
                 },
             ]
@@ -572,29 +598,63 @@ def run_single_teacher_labeler(
         with torch.inference_mode():
             gen = model.generate(
                 **inputs,
-                max_new_tokens=64,
+                max_new_tokens=48,
                 do_sample=False,
-                output_scores=True,
+                output_scores=capture_probs,
                 return_dict_in_generate=True,
             )
         gen_seq = gen.sequences[0, p_len:]
         gen_text = processor.decode(gen_seq, skip_special_tokens=True).strip()
 
-        # Extract exact 10-way soft probability distribution over '0'..'9' at every digit token!
-        digit_probs_row: list[list[float]] = []
-        for step_i, tid_t in enumerate(gen_seq):
-            tid = int(tid_t.item())
-            if tid in digit_id_set and step_i < len(gen.scores):
-                d_logits = gen.scores[step_i][0, digit_ids_t].float()
-                d_p = torch.softmax(d_logits / 1.5, dim=-1).cpu().tolist()
-                digit_probs_row.append([round(float(v), 5) for v in d_p])
+        dprobs: list[list[float]] = []
+        if capture_probs and gen.scores:
+            for step_i, tid_t in enumerate(gen_seq):
+                tid = int(tid_t.item())
+                if tid in digit_id_set and step_i < len(gen.scores):
+                    d_logits = gen.scores[step_i][0, digit_ids_t].float()
+                    d_p = torch.softmax(d_logits / 1.5, dim=-1).cpu().tolist()
+                    dprobs.append([round(float(v), 5) for v in d_p])
 
         if family == "gui_owl":
-            px, py = parse_universal_teacher_coords(gen_text, ow, oh)
+            px, py = parse_universal_teacher_coords(gen_text, w_ref, h_ref)
         else:
-            px, py = parse_coordinates(gen_text, ow, oh)
+            px, py = parse_coordinates(gen_text, w_ref, h_ref)
             if px is None or py is None:
-                px, py = parse_universal_teacher_coords(gen_text, ow, oh)
+                px, py = parse_universal_teacher_coords(gen_text, w_ref, h_ref)
+        return px, py, dprobs, gen_text
+
+    hits = sum(1 for r in preds if r.get("hit"))
+    for idx, row in enumerate(rows, 1):
+        if str(row["id"]) in done_ids:
+            continue
+        img_p = Path(row["image_path"])
+        if not img_p.exists():
+            img_p = data.REPO / img_p
+        if not img_p.exists():
+            continue
+        with Image.open(img_p) as im:
+            raw_im = im.convert("RGB")
+        ow, oh = raw_im.size
+        im_in = _downscale(raw_im, max_image_edge)
+
+        p1_x, p1_y, digit_probs_row, gen_text = _infer_one(
+            im_in, row["instruction"], ow, oh, capture_probs=not zoom_in
+        )
+        px, py, zc = p1_x, p1_y, 0.5
+
+        if zoom_in and p1_x is not None and p1_y is not None:
+            crop_im, box = _crop_around_point(raw_im, p1_x, p1_y, crop_frac=zoom_crop_frac)
+            bx1, by1, bx2, by2 = box
+            cw, ch = crop_im.size
+            crop_in = _downscale(crop_im, max_image_edge)
+            c_x, c_y, _, gen_text2 = _infer_one(
+                crop_in, row["instruction"], cw, ch, capture_probs=False
+            )
+            if c_x is not None and c_y is not None:
+                px = float(bx1) + float(c_x)
+                py = float(by1) + float(c_y)
+                zc = float(compute_zoom_consistency((p1_x, p1_y), (px, py), box))
+                gen_text = gen_text2
 
         ok = (px is not None and py is not None and metrics.point_in_bbox(px, py, row["bbox"]))
         if ok:
@@ -603,18 +663,22 @@ def run_single_teacher_labeler(
             "id": row["id"],
             "teacher": teacher_key,
             "domain_category": infer_domain_category(row),
+            "p1_x": p1_x,
+            "p1_y": p1_y,
             "pred_x": px,
             "pred_y": py,
+            "zoom_consistency": round(zc, 4),
             "hit": ok,
             "digit_probs": digit_probs_row,
             "raw": gen_text,
         })
-        if idx % 100 == 0 or idx == len(rows):
+        n_cur = len(preds)
+        if n_cur % 50 == 0 or idx == len(rows):
             print(
-                f"[multi_teacher:{teacher_key}] {idx}/{len(rows)} | hits={hits} ({hits/max(idx,1):.1%})",
+                f"[multi_teacher:{teacher_key}] {n_cur}/{len(rows)} | hits={hits} ({hits/max(n_cur,1):.1%})",
                 flush=True,
             )
-        if idx % 250 == 0:
+        if n_cur % 100 == 0:
             data.write_jsonl(out_preds_jsonl, preds)
 
     data.write_jsonl(out_preds_jsonl, preds)
@@ -647,6 +711,7 @@ def main(argv: list[str] | None = None) -> int:
     p_label.add_argument("--max-samples", type=int, default=3000)
     p_label.add_argument("--no-4bit", action="store_true")
     p_label.add_argument("--eval-split", action="store_true", help="Allow labeling held-out eval splits for cascade eval")
+    p_label.add_argument("--zoom-in", action="store_true", help="Enable 2-pass coarse-to-fine zoom + zoom_consistency logging")
 
     p_fuse = sub.add_parser("fuse", help="Fuse multiple teacher JSONLs into Super-Distill + per-category splits")
     p_fuse.add_argument("--input", type=Path, required=True)
@@ -669,6 +734,7 @@ def main(argv: list[str] | None = None) -> int:
             max_samples=args.max_samples,
             load_4bit=not args.no_4bit,
             eval_split=args.eval_split,
+            zoom_in=args.zoom_in,
         )
         print(json.dumps(rep, indent=2))
         return 0

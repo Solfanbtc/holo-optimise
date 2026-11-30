@@ -78,14 +78,14 @@ BASE_CHAMP="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
 if [ "$MODE" = "teachers_and_cascade" ]; then
   ensure_benchmarks
 
-  echo "[V3-A] 1. GPU-FIRST: Labeling ScreenSpot-Pro (1,581) across Top-3 Cascade Experts (auto-cleaning HF cache between teachers)!"
+  echo "[V3-A] 1. GPU-FIRST: Labeling ScreenSpot-Pro (1,581) across Top-3 Cascade Experts (native bf16 + 2-pass Zoom-In + zc)!"
   SSPRO_JSONL="${REPO}/data/splits/test/screenspot_pro.jsonl"
   for TKEY in kv_ground_8b indeed_ui_32b holo4_27b gui_owl_32b; do
-    OUT_SS="$DRIVE/v3_super_distill/sspro1581_${TKEY}.jsonl"
-    if [ ! -f "$OUT_SS" ]; then
+    OUT_SS="$DRIVE/v3_super_distill/sspro1581_zoom_${TKEY}.jsonl"
+    if [ ! -f "$OUT_SS" ] || [ "$(wc -l < "$OUT_SS")" -lt 1580 ]; then
       rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
       python3 -m train.distill_multi_teacher label \
-        --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600 --eval-split || echo "[V3-A] WARN: SSPro $TKEY skipped"
+        --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600 --eval-split --zoom-in || echo "[V3-A] WARN: SSPro $TKEY skipped"
       rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
     fi
   done
