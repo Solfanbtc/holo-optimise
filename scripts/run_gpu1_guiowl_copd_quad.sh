@@ -39,19 +39,7 @@ sync_run() {
 
 M_V2_27B_QK="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
 
-echo "=== [PHASE 1] Benchmarking zoom_consistency_quad (4-quadrant rescue on zc < 0.85 + large-panel guard) ==="
-if [ ! -f "${DRIVE_ROOT}/full_oswg_v2opd27_qk75_zc_quad/report.json" ]; then
-  python3 -m harness.eval_fast --model "${M_V2_27B_QK}" --split osworld_g --allow-test --mode zoom_consistency_quad --batch-size 8 --run-id "full_oswg_v2opd27_qk75_zc_quad"
-  sync_run "full_oswg_v2opd27_qk75_zc_quad"
-fi
-if [ ! -f "${DRIVE_ROOT}/sspro200_seed42_v2opd27_qk75_zc_quad/report.json" ]; then
-  python3 -m harness.eval_fast --model "${M_V2_27B_QK}" --split screenspot_pro --allow-test --limit 200 --seed 42 --mode zoom_consistency_quad --batch-size 8 --run-id "sspro200_seed42_v2opd27_qk75_zc_quad"
-  sync_run "sspro200_seed42_v2opd27_qk75_zc_quad"
-fi
-if [ ! -f "${DRIVE_ROOT}/full_sspro_v2opd27_qk75_zc_quad/report.json" ]; then
-  python3 -m harness.eval_fast --model "${M_V2_27B_QK}" --split screenspot_pro --allow-test --mode zoom_consistency_quad --batch-size 8 --run-id "full_sspro_v2opd27_qk75_zc_quad"
-  sync_run "full_sspro_v2opd27_qk75_zc_quad"
-fi
+echo "=== [PHASE 1] Skipping retired zoom_consistency_quad (Dead End #11: -16.7 pts on non-abstaining quadrants) ==="
 
 echo "=== [PHASE 2] Cross-Tokenizer Data-Space Relabeling with mPLUG/GUI-Owl-1.5-32B-Instruct (80.3% SS-Pro) ==="
 TRAIN_RAW="${REPO}/data/train/clean_mix.jsonl"
@@ -98,10 +86,10 @@ echo "=== [PHASE 4] Full Benchmark Suite on holo4_08b_owl32_holo27_copd_qk75 ===
 for cmd_tag in \
   "devconfirm_owl32_copd_qk75_1pass:dev_confirm:baseline:" \
   "full_oswg_owl32_copd_qk75_1pass:osworld_g:baseline:--allow-test" \
-  "full_oswg_owl32_copd_qk75_zc_quad:osworld_g:zoom_consistency_quad:--allow-test" \
+  "full_oswg_owl32_copd_qk75_reground:osworld_g:recursive_zoom_reground:--allow-test" \
   "sspro200_seed42_owl32_copd_qk75_1pass:screenspot_pro:baseline:--allow-test --limit 200 --seed 42" \
-  "sspro200_seed42_owl32_copd_qk75_zc_quad:screenspot_pro:zoom_consistency_quad:--allow-test --limit 200 --seed 42" \
-  "full_sspro_owl32_copd_qk75_zc_quad:screenspot_pro:zoom_consistency_quad:--allow-test"; do
+  "sspro200_seed42_owl32_copd_qk75_zc:screenspot_pro:zoom_consistency:--allow-test --limit 200 --seed 42" \
+  "full_sspro_owl32_copd_qk75_zc:screenspot_pro:zoom_consistency:--allow-test"; do
   IFS=':' read -r rid spl md extra <<< "${cmd_tag}"
   if [ ! -f "${DRIVE_ROOT}/${rid}/report.json" ]; then
     python3 -m harness.eval_fast --model "${OUT_R2_QK}" --split "${spl}" --mode "${md}" --batch-size 8 --run-id "${rid}" ${extra}
