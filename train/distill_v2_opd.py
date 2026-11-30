@@ -137,6 +137,26 @@ def weighted_opd_loss(
     return total, float(ce_loss.item()), float(kl_loss.item())
 
 
+def w2s_proxy_teacher_logits(
+    student_base_logits,
+    teacher_pos_logits,
+    teacher_neg_logits,
+    *,
+    beta: float = 1.0,
+):
+    """Tsinghua AIR / ByteDance Seed W2S-OPD / Direct-OPD (2026) proxy teacher in logit space.
+
+    Constructs a student-anchored proxy teacher:
+        logits_proxy = logits(student_base) + beta * (logits(T_spotlight) - logits(T_clean))
+
+    Isolates the pure visual grounding direction from the privileged spotlight contrast while
+    preserving the student's native JSON grammar and 4K attention geometry (zero format drift).
+    """
+    return student_base_logits.detach() + float(beta) * (
+        teacher_pos_logits.detach() - teacher_neg_logits.detach()
+    )
+
+
 def copd_dual_branch_loss(
     student_logits,
     strong_logits,
@@ -251,6 +271,7 @@ def train_opd_v2(
     taid_min: float = 0.40,
     use_copd: bool = False,
     copd_weight: float = 0.25,
+    w2s_proxy_beta: float = 0.0,
     epochs: int = 1,
     lr: float = 2e-5,
     grad_accum: int = 8,
@@ -461,21 +482,38 @@ def train_opd_v2(
             else:
                 t_tail, s_tail, y_tail = t_logits, s_logits, labels
 
+            # Free frozen base student logits (`disable_adapter()`) shared by cOPD and W2S-OPD!
+            w_tail = None
+            if (use_copd or w2s_proxy_beta > 0.0) and t_hit:
+                with torch.inference_mode():
+                    with student.disable_adapter():
+                        w_logits = student(**s_batch).logits
+                w_tail = w_logits[:, -(comp_len + 1) :, :] if w_logits.shape[1] != s_tail.shape[1] else w_logits
+
+            # Tsinghua AIR / ByteDance Seed W2S-OPD (2026): anchor pure spatial contrast on student_base!
+            t_target_tail = t_tail
+            if w2s_proxy_beta > 0.0 and t_hit and w_tail is not None:
+                with torch.inference_mode():
+                    t_clean_out = teacher(**s_batch)
+                    t_clean_logits = t_clean_out.logits
+                t_clean_tail = (
+                    t_clean_logits[:, -(comp_len + 1) :, :]
+                    if t_clean_logits.shape[1] != s_tail.shape[1]
+                    else t_clean_logits
+                )
+                t_target_tail = w2s_proxy_teacher_logits(w_tail, t_tail, t_clean_tail, beta=w2s_proxy_beta)
+
             loss, ce_v, kl_v = weighted_opd_loss(
-                s_tail, t_tail, y_tail, tok_weights,
+                s_tail, t_target_tail, y_tail, tok_weights,
                 use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
                 temperature=temperature, kl_mode=kl_mode, taid_alpha=cur_taid,
             )
 
             # UC Merced cOPD (arXiv:2611.28359): dual-branch contrastive distillation using
             # the frozen base student (`disable_adapter()`) as a zero-VRAM weak reference!
-            if use_copd and t_hit and copd_weight > 0.0:
-                with torch.inference_mode():
-                    with student.disable_adapter():
-                        w_logits = student(**s_batch).logits
-                w_tail = w_logits[:, -(comp_len + 1) :, :] if w_logits.shape[1] != s_tail.shape[1] else w_logits
+            if use_copd and t_hit and copd_weight > 0.0 and w_tail is not None:
                 c_loss = copd_dual_branch_loss(
-                    s_tail, t_tail, w_tail, y_tail, token_weights=tok_weights,
+                    s_tail, t_target_tail, w_tail, y_tail, token_weights=tok_weights,
                 )
                 loss = loss + copd_weight * c_loss
 
@@ -549,6 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--taid-min", type=float, default=0.40)
     parser.add_argument("--copd", action="store_true", help="Enable UC Merced cOPD dual-branch contrastive distillation")
     parser.add_argument("--copd-weight", type=float, default=0.25)
+    parser.add_argument("--w2s-proxy-beta", type=float, default=0.0, help="Enable Tsinghua/ByteDance W2S-OPD logit-difference proxy teacher (e.g. 0.8)")
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--grad-accum", type=int, default=8)
@@ -575,6 +614,7 @@ def main(argv: list[str] | None = None) -> int:
         taid_min=args.taid_min,
         use_copd=args.copd,
         copd_weight=args.copd_weight,
+        w2s_proxy_beta=args.w2s_proxy_beta,
         epochs=args.epochs,
         lr=args.lr,
         grad_accum=args.grad_accum,

@@ -65,6 +65,7 @@ if [ ! -d "${OUT_R2}/merged_model" ]; then
     --student "${M_V2_27B_QK}" \
     --teacher "Hcompany/Holo4-27B" \
     --kl-mode skew_rkl \
+    --w2s-proxy-beta 0.80 \
     --copd --copd-weight 0.25 \
     --taid --taid-min 0.50 \
     --on-policy-prob 0.50 \
