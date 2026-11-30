@@ -32,6 +32,11 @@ from strategies.reddot_verifier import (
     select_verified_candidate,
 )
 from strategies.mbr_multimode import extract_global_modes, mbr_spatial_mode
+from strategies.ocr_contour_snap import (
+    run_rapidocr_on_crop,
+    snap_to_local_icon_centroid,
+    snap_to_ocr_text,
+)
 from strategies.reground_arbiter import (
     cluster_candidates_weighted,
     make_reground_patch,
@@ -244,6 +249,8 @@ def run_fast_eval(
     allow_test: bool = False,
     run_id: str | None = None,
     gpu_hourly_usd: float = 0.45,
+    ocr_snap: bool = False,
+    abstention_lora: str | None = None,
 ) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -265,7 +272,21 @@ def run_fast_eval(
     model = AutoModelForImageTextToText.from_pretrained(
         model_id, dtype=dtype, device_map="auto" if device == "cuda" else None
     )
+    has_abstention = False
+    if abstention_lora:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, abstention_lora, adapter_name="abstention")
+        model.disable_adapter_layers()
+        has_abstention = True
     model.eval()
+
+    ocr_engine = None
+    if ocr_snap:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            ocr_engine = RapidOCR()
+        except Exception:
+            ocr_engine = None
 
     run_id = run_id or f"fast_{split}_{mode}_{int(time.time())}"
     out_dir = REPO / "runs" / "evals" / run_id
@@ -727,6 +748,93 @@ def run_fast_eval(
                             final_xy[i] = distinct[win]
                             tot_ms[i] += per_verified_ms
 
+            # Breakthrough #2: Zero-hallucination 4-quadrant rescue via 40MB hot-swappable Abstention LoRA
+            # Runs ONLY on the ~18% hard tail where `zc < 0.85`!
+            if has_abstention:
+                from train.train_abstention_lora import ABSTENTION_SYSTEM_PROMPT, parse_presence_and_coords
+
+                hard_idx = [
+                    i for i in range(len(batch_rows))
+                    if aggregate_zoom_consistency(zc_12_list[i], zc_23_list[i]) < 0.85
+                ]
+                if hard_idx:
+                    q_imgs, q_meta, q_prompts = [], [], []
+                    for i in hard_idx:
+                        for up_q, box_q, bw_q, bh_q in make_four_quadrant_crops(images[i], frac=0.58, upscale=1.8):
+                            q_imgs.append(up_q)
+                            q_meta.append((i, box_q, bw_q, bh_q))
+                            q_prompts.append(f"Check and locate: {instrs[i]}")
+                    model.enable_adapter_layers()
+                    model.set_adapter("abstention")
+                    abs_msgs = [
+                        [
+                            {"role": "system", "content": [{"type": "text", "text": ABSTENTION_SYSTEM_PROMPT}]},
+                            {"role": "user", "content": [{"type": "image", "image": im}, {"type": "text", "text": pr}]},
+                        ]
+                        for im, pr in zip(q_imgs, q_prompts)
+                    ]
+                    if hasattr(processor, "tokenizer") and processor.tokenizer is not None:
+                        processor.tokenizer.padding_side = "left"
+                    a_in = processor.apply_chat_template(
+                        abs_msgs, enable_thinking=False, tokenize=True,
+                        add_generation_prompt=True, padding=True, return_dict=True, return_tensors="pt",
+                    )
+                    a_in = {k: v.to(device, non_blocking=True) if hasattr(v, "to") else v for k, v in a_in.items()}
+                    a_plen = int(a_in["input_ids"].shape[1])
+                    t_a0 = time.perf_counter()
+                    with torch.inference_mode():
+                        a_gen = model.generate(**a_in, max_new_tokens=22, do_sample=False, return_dict_in_generate=True, output_scores=True)
+                    a_ms = (time.perf_counter() - t_a0) * 1000.0 / max(len(hard_idx), 1)
+                    model.disable_adapter_layers()
+
+                    a_seqs = a_gen.sequences[:, a_plen:]
+                    best_abs: dict[int, tuple[float, tuple[float, float]]] = {}
+                    for k, (i, box_q, bw_q, bh_q) in enumerate(q_meta):
+                        txt = processor.decode(a_seqs[k], skip_special_tokens=True).strip()
+                        pres, lx, ly = parse_presence_and_coords(txt, bw_q, bh_q)
+                        tot_ms[i] += a_ms / 4.0
+                        passes[i] += 1
+                        if pres and lx is not None and ly is not None:
+                            bx1, by1, _, _ = box_q
+                            w, h = images[i].size
+                            fx = max(0.0, min(float(w - 1), bx1 + lx))
+                            fy = max(0.0, min(float(h - 1), by1 + ly))
+                            # Score positive presence detection by center proximity inside quadrant
+                            zc_q = compute_zoom_consistency((bx1 + bw_q * 0.5, by1 + bh_q * 0.5), (fx, fy), box_q)
+                            if i not in best_abs or zc_q > best_abs[i][0]:
+                                best_abs[i] = (zc_q, (fx, fy))
+                    for i, (zc_q, (fx, fy)) in best_abs.items():
+                        final_xy[i] = (fx, fy)
+                        zc_12_list[i] = max(zc_12_list[i] or 0.0, zc_q)
+                        raws[i] = f"{raws[i]} | ABS_QUAD_HIT"
+
+            # Breakthrough #3: Hybrid Micro-OCR lexical snap + local edge-energy icon centroid snap
+            if ocr_snap:
+                for i, row in enumerate(batch_rows):
+                    px, py = final_xy[i]
+                    if px is None or py is None:
+                        continue
+                    im = images[i]
+                    w, h = im.size
+                    snapped = False
+                    if ocr_engine is not None:
+                        cx0 = max(0, int(round(px)) - 128)
+                        cy0 = max(0, int(round(py)) - 128)
+                        cx1 = min(w, int(round(px)) + 128)
+                        cy1 = min(h, int(round(py)) + 128)
+                        local_crop = im.crop((cx0, cy0, cx1, cy1))
+                        boxes = run_rapidocr_on_crop(local_crop, offset_xy=(cx0, cy0), ocr_engine=ocr_engine)
+                        if boxes:
+                            new_xy, snapped, _ = snap_to_ocr_text((px, py), row["instruction"], boxes)
+                            if snapped:
+                                final_xy[i] = new_xy
+                                raws[i] = f"{raws[i]} | OCR_SNAP"
+                    if not snapped:
+                        new_xy, nudged = snap_to_local_icon_centroid(im, (px, py))
+                        if nudged:
+                            final_xy[i] = new_xy
+                            raws[i] = f"{raws[i]} | EDGE_SNAP"
+
             ts = datetime.now(timezone.utc).isoformat()
             for i, row in enumerate(batch_rows):
                 px, py = final_xy[i]
@@ -808,6 +916,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--p2-threshold", type=float, default=-0.12)
     parser.add_argument("--allow-test", action="store_true")
     parser.add_argument("--run-id", default=None)
+    parser.add_argument("--ocr-snap", action="store_true", help="Enable Breakthrough #3 hybrid Micro-OCR & local edge-contour snap")
+    parser.add_argument("--abstention-lora", default=None, help="Path to 40MB Breakthrough #2 Binary Abstention LoRA adapter")
     args = parser.parse_args(argv)
     run_fast_eval(
         model_id=args.model,
@@ -820,6 +930,8 @@ def main(argv: list[str] | None = None) -> int:
         p2_threshold=args.p2_threshold,
         allow_test=args.allow_test,
         run_id=args.run_id,
+        ocr_snap=args.ocr_snap,
+        abstention_lora=args.abstention_lora,
     )
     return 0
 

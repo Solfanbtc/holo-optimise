@@ -148,6 +148,77 @@ def load_os_atlas_desktop(
     return collected
 
 
+def load_wave_ui_25k(
+    out_dir: Path,
+    *,
+    max_samples: int = 3000,
+    max_area_ratio: float = 0.01,
+    min_width: int = 1024,
+    forbidden: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Stream agentsea/wave-ui-25k with rich semantic instructions & double anti-contamination guard."""
+    from datasets import load_dataset
+
+    if forbidden is None:
+        forbidden = load_forbidden_hashes()
+    img_dir = out_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    ds = load_dataset("agentsea/wave-ui-25k", split="train", streaming=True)
+    collected: list[dict[str, Any]] = []
+    skipped_leak = 0
+    for idx, row in enumerate(ds):
+        if len(collected) >= max_samples:
+            break
+        src = str(row.get("source") or "").lower()
+        if any(k in src for k in ("screenspot", "osworld", "mind2web_test")):
+            skipped_leak += 1
+            continue
+        im = row.get("image")
+        raw_bbox = row.get("bbox")
+        if im is None or not raw_bbox or len(raw_bbox) != 4:
+            continue
+        im = im.convert("RGB")
+        w, h = im.size
+        if w < min_width:
+            continue
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        raw_bytes = buf.getvalue()
+        img_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if img_sha in forbidden:
+            skipped_leak += 1
+            continue
+        bbox = normalize_raw_bbox(list(raw_bbox), w, h)
+        area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / max(float(w * h), 1.0)
+        if area_ratio <= 0.0 or area_ratio > max_area_ratio:
+            continue
+        instr = (
+            str(row.get("purpose") or "").strip()
+            or str(row.get("name") or "").strip()
+            or str(row.get("description") or "").strip()
+            or str(row.get("instruction") or "").strip()
+        )
+        if not instr or len(instr) < 3:
+            continue
+        img_path = img_dir / f"{img_sha[:16]}.png"
+        if not img_path.exists():
+            img_path.write_bytes(raw_bytes)
+        collected.append({
+            "id": f"waveui_{idx:06d}",
+            "source": f"waveui_{src or 'ui'}",
+            "instruction": instr,
+            "image_path": str(img_path),
+            "img_size": [w, h],
+            "bbox": bbox,
+            "area_ratio": round(area_ratio, 6),
+            "target_json": format_holo_target(bbox, [w, h]),
+            "image_sha256": img_sha,
+        })
+    print(f"[data_builder] WaveUI-25k: collected={len(collected)} (leak_skipped={skipped_leak})", flush=True)
+    return collected
+
+
 def build_showui_desktop(
     out_dir: Path,
     max_samples: int = 4000,
@@ -156,6 +227,7 @@ def build_showui_desktop(
     mine_model_id: str | None = None,
     os_atlas_linux: int = 0,
     os_atlas_macos: int = 0,
+    wave_ui: int = 0,
 ) -> list[dict[str, Any]]:
     """Stream showlab/ShowUI-desktop, keep high-res small targets, and optionally mine hard misses."""
     from datasets import load_dataset
@@ -257,6 +329,16 @@ def build_showui_desktop(
                 forbidden=forbidden,
             )
         )
+    if wave_ui > 0:
+        collected.extend(
+            load_wave_ui_25k(
+                out_dir=out_dir,
+                max_samples=wave_ui,
+                max_area_ratio=max_area_ratio,
+                min_width=min_width,
+                forbidden=forbidden,
+            )
+        )
 
     # Mix in 15% replay from dev_search (ScreenSpot-v2 mobile/web/desktop) to prevent forgetting.
     dev_search_path = REPO / "data" / "splits" / "dev_search.jsonl"
@@ -298,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mine-model", default=None, help="optional model id to filter out already-correct easy examples")
     parser.add_argument("--os-atlas-linux", type=int, default=0, help="optional extra OS-Atlas Linux desktop samples")
     parser.add_argument("--os-atlas-macos", type=int, default=0, help="optional extra OS-Atlas macOS desktop samples")
+    parser.add_argument("--wave-ui", type=int, default=0, help="optional extra WaveUI-25k rich-instruction samples")
     args = parser.parse_args(argv)
     build_showui_desktop(
         out_dir=args.out_dir,
@@ -307,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
         mine_model_id=args.mine_model,
         os_atlas_linux=args.os_atlas_linux,
         os_atlas_macos=args.os_atlas_macos,
+        wave_ui=args.wave_ui,
     )
     return 0
 
