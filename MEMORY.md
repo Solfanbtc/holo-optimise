@@ -1,40 +1,39 @@
 # MEMORY — Holo-Optimise (`Hcompany/Holo-3.1-0.8B` -> `70%+` ScreenSpot-Pro)
 
-*Dernière mise à jour : 30 nov. 2026 (`08h54` CET) — Branche `feat/arbiter-and-data`, PR #2 (`70` tests au vert).*
+*Dernière mise à jour : 30 nov. 2026 (`15h16` CET) — Branche `feat/arbiter-and-data`, PR #2 (`94` tests au vert, commit `6ef04cd`).*
 
 ## 1. Objectif & Position actuelle
-- **Cible** : pousser `Hcompany/Holo-3.1-0.8B` (`Qwen3_5ForConditionalGeneration`, `vocab=248 320`, Apache 2.0) au maximum théorique de `800M` paramètres sur `ScreenSpot-Pro` (`n=1 581`), `OSWorld-G` (`n=470`) et `ScreenSpot-v2` (`n=379`), avec latence `< 150–350 ms/clic`.
+- **Double cible** :
+  1. **`#1` mondial `< 1B` & Grounding UI Card H Company (6 benchmarks)** : pousser `Hcompany/Holo-3.1-0.8B` vers `69–74 %` sur `ScreenSpot-Pro` et `~78–80 %` de moyenne sur les 6 benchmarks H Company (`ScreenSpot-v2 1 272`, `WebClick 1 639`, `Showdown 557`, `GroundUI-1K 1 000`, `OSWorld-G 470`, `ScreenSpot-Pro 1 581`).
+  2. **Top 3 mondial absolu (`> 85,1 %`) sur `ScreenSpot-Pro`** via `HoloCascade` cross-familles (`KV-Ground-8B` + `Indeed-UI-32B` [`Qwen3-VL`] + `Holo4-27B` [`Qwen3.5`] + Unmarked Joint-Crop Finalizer).
 - **Second Brain Obsidian vivant** : `/Users/paul/vault/post-training/` + moteur RAG hybride `ptbrain` (`SQLite FTS5 BM25`, `< 5 ms`, `13` notes, `0` wikilink cassé).
 
 ## 2. Scoreboard vérifié (chiffres bruts `report.json` / `predictions.jsonl` sur Drive)
-- **`ScreenSpot-v2` (`dev_confirm`, `n = 379`)** : `88,92 %` (`1 500 ms`) -> **`91,82 %`** (**`v2opd27_qk75` 1-passe, `+2,90 pts`, `p = 0,0433` significatif, Texte `96,8 %`, `205 ms`** !).
+- **`ScreenSpot-v2` (`dev_confirm`, `n = 379`)** : `88,92 %` (`1 500 ms`) -> **`91,82 %`** (**`v2opd27_qk75` & `ultra_v2_qk85` 1-passe, `+2,90 pts`, `p = 0,0433`, Texte `96,8 %`, `205 ms`** !).
 - **`OSWorld-G` COMPLET (`n = 470`)** :
   - Baseline 1-passe : `51,28 %` (`1 397 ms`)
-  - **`v2opd27_qk75` 1-passe** : **`57,66 %`** (**`+6,38 pts`, `p = 1,76e-4`, `132 ms` = `10,6x` plus rapide !**, Icônes `+8,3 pts`, Texte `+4,9 pts`)
-  - **`v2opd27_qk75_reground`** : **`60,85 %`** (**`+9,57 pts`, `p = 2,52e-6`, `271 ms` = `5,1x` plus rapide que la baseline 1-passe !**, Icônes `58,3 %`, Texte `62,9 %`).
+  - **`v2opd27_qk75` 1-passe** : **`57,66 %`** (**`+6,38 pts`, `p = 1,76e-4`, `132 ms` = `10,6x` plus rapide !**)
+  - **`v2opd27_qk75_reground`** : **`60,85 %`** (**`+9,57 pts`, `p = 2,52e-6`, `271 ms` = `5,1x` plus rapide !**)
+  - **`v2opd27_qk75_zc` (NOUVEAU RECORD MONO-MODÈLE)** : **`61,06 %`** (**`+9,78 pts`, Icônes `59,7 %`, Texte `62,1 %`, `0 %` pf**)
+  - **`HoloCascade 3x 0.8B` (`tau=0,88`, `1,46` appels moy.)** : **`61,49 %`** (**`+10,21 pts` vs baseline**, bat `GTA1-7B` `60,1 %` de `+1,39 pts`, Oracle `65,11 %` !).
 - **`ScreenSpot-Pro` Seed-42 (`n = 200`)** :
-  - Baseline 1-passe : `55,50 %` -> **`v2opd27_qk75` 1-passe : `59,50 %`** (**`+4,00 pts`, `276 ms`**)
-  - **`Holo4-27B` `RecZoom`** : **`67,50 %`** (**`+12,00 pts`, `p = 7,2e-4`, Icônes `50,0 %` (+17,6 pts)**)
-  - **`RLOO` `Pure RecZoom`** : **`67,00 %`** (**`+11,50 pts`, `p = 4,3e-4`, Texte `78,8 %`**)
-  - **Routeur `2x 0.8B` (`Holo4-27B` + `Base`)** : **`69,00 %`** (`+13,50 pts`, union Oracle **`76,00 %`** = `+5,5 pts` au-dessus de `Holo-3.1-4B` `70,50 %` !).
+  - Baseline 1-passe : `55,50 %` -> **`v2opd27_qk75` & `ultra_v2_qk75` 1-passe : `59,50 %`** (**`+4,00 pts`, `276 ms`**)
+  - **`ultra_v2_qk75_zc`** : **`67,00 %`** (**`+11,50 pts`, `p = 1,17e-4`, Texte `79,5 %`**) ; **`ultra_v2_qk85_zc`** : **`66,50 %`**
+  - **`HoloCascade 2x 0.8B` (`qk75` + `qk85`, `1,23` appels moy.)** : **`68,00 %`** (Oracle `69,50 %`) ; **`Holo4-27B` `RecZoom` : `67,50 %`** ; **Routeur `2x 0.8B` : `69,00 %`**.
 - **`ScreenSpot-Pro` COMPLET (`n = 1 581`)** :
   - Baseline `0.8B` : `50,79 %` (`1 866 ms`)
-  - **`v2opd27_qk75_zc` (mono-modèle `0.8B` + Zoom Consistency + DiMo-GUI)** : **`61,80 %`** (**`+11,01 pts`, `p = 2,10e-23`, Icônes `38,74 %`, Texte `76,05 %`**) — **Calibration gratuite prouvée** : `zc >= 0,85` (`82 %` des écrans) = **`69,5 %`** vs `zc < 0,85` (`18 %`) = **`26,7 %`** (**`+42,8 pts` d'écart !**)
-  - **`v2opd27_qk75_reground` (mono-modèle `0.8B` rapide)** : **`61,54 %`** (**`+10,75 pts`, `p = 2,88e-24`, `813 ms` = `2,3x` plus rapide que base 1-passe !**)
-  - **`Routeur 2x 0.8B` (`v2opd27_qk75_reground` + `Base RecZoom v2`)** : **`62,49 %`** (**`+11,70 pts`, `p = 3,73e-29`, Icônes `40,40 %` (+13,1 pts !), Texte `76,15 %`**) — **Union Oracle 4x `0.8B` = `71,73 %` (`1 134/1 581`) !**
-  - En cours sur GPU #2 (`L4`) : `full_sspro_base08b_zc` (`n = 1 581`) pour routage géométrique `zc(V2-27B)` vs `zc(Base)` !
+  - **`v2opd27_qk75_zc` (mono-modèle `0.8B` + Zoom Consistency + DiMo-GUI)** : **`61,80 %`** (**`+11,01 pts`, `p = 2,10e-23`, `zc >= 0,85` -> `69,5 %` sur `82 %` des écrans vs `26,7 %` sur `18 %`**)
+  - **`Routeur 2x 0.8B` (`v2opd27_qk75_reground` + `Base RecZoom v2`)** : **`62,49 %`** (**`+11,70 pts`, `p = 3,73e-29`, Icônes `40,40 %`**, bat `Holo2-8B`, `UI-Venus-72B`, `Qwen3-VL-235B-Thinking`, Oracle 4-way **`71,73 %`**).
 
-## 3. Modules ML codés & testés (`feat/arbiter-and-data`, `70` tests unitaires)
-- **Inférence & Routage** :
-  - `harness/eval_fast.py` : batching groupé par résolution (`bucket_rows_by_size`, `0 %` parse fail), modes `baseline`, `recursive_zoom`, `recursive_zoom_reground`, `zoom_consistency` (avec journalisation géométrique `zc_12`, `zc_23`, `zoom_consistency` + récupération élargie DiMo-GUI `0,60x@1,8x`).
-  - `strategies/zoom_consistency.py` & `harness/eval_router.py` : **Om Labs Zoom Consistency** (`zc = max(0, 1 - 2*drift/crop_diag)`) + routeur multi-spécialistes sans calibration ni floutage de pixel.
-  - `strategies/reground_arbiter.py` : arbitre natif **Self-Consistency Re-Grounding** + vote pondéré par grossissement (`1,0 / 2,0 / 2,4 / 2,8`).
-- **Post-Training, Distillation, RL & Fusion** :
-  - `train/distill_v2_opd.py` : V2 OPD complet (`GUI-SD 10:3:1`, `50 %` On-Policy GKD, Visual Spotlight, Hidden-State Cosine Alignment, `DistiLLM` `Skew Reverse-KL`, Sakana `--taid`, UC Merced `--copd`).
-  - `train/grpo.py` : `GUI-G²` + `GUI-G1` + **RLOO non biaisé (`Look Back`)** + guard VRAM `< 45 Go` (`grad_ckpt` auto L4 & A100-40GB).
-  - `train/evolve_merge.py` : Fusion anatomique TIES bloc par bloc + **`--qk-restore`** (`Holo4`).
-  - `train/zoom_writeback.py`, `train/dataspace_mle.py`, `train/loopres_qwen35.py`, `train/cache_teacher_logits.py`.
-  - `scripts/run_grand_finale_ultra.sh` : pipeline autonome Stages A–E (`V2-OPD-35B-QK75`, `Holo4-0.8B-Ultra`, `D2RL RLOO`, Routeur Zoom Consistency & FULL `1 581`).
+## 3. Modules ML codés & testés (`feat/arbiter-and-data`, `94` tests unitaires)
+- **V3 Super-Distillation, Cascade & Agent Computer-Use** :
+  - `train/distill_v2_opd.py` : `GUI-SD 10:3:1` (clés JSON `2,0`), `50 %` On-Policy GKD, **Quality-Aware Prefix Gate** (*Trust the Right Teacher*, oct. 2026), **Cross-Tokenizer Exact 10-Way Soft-Digit KL**, **Tsinghua/ByteDance `W2S-OPD`**, UC Merced `--copd`, Sakana `--taid`, Hidden-State Cosine Alignment.
+  - `train/distill_multi_teacher.py` : labellisation Multi-Teachers (`Indeed-UI-32B`, `KV-Ground-8B`, `GUI-Owl-1.5-32B`, `Holo4-27B`) avec extraction Soft-Digit `10-way`, matrice de champions par catégorie (`Dev/Creative/CAD/Scientific/Office/OS`), purge bruit `~30 %`, trajectoires de zoom (`1.0x / 0.50x / 0.25x`) et splits 6 LoRA domaine.
+  - `strategies/holo_cascade.py` : contrôleur 3 étages cross-familles (`Fast-Accept` + `Cross-Family Consensus` + `Unmarked Joint-Crop Finalizer`).
+  - `strategies/mbr_multimode.py`, `strategies/ocr_contour_snap.py`, `train/train_abstention_lora.py`, `train/gui_actor_v2p.py`.
+  - `harness/data.py` : suite complète des **6 benchmarks H Company** (`--prepare hcompany_card`).
+  - `agent/computer_use_agent.py` : agent Computer-Use découplé (`Planner -> Holo-0.8B -> Abstention Replan + Escalade ZC`).
+  - `scripts/run_v3_super_distill_and_cascade.sh` : lanceur continu 2 pistes (`teachers_and_cascade` + `student_v3_distill`).
 
 ## 4. Checkpoints majeurs sur Google Drive (`Mon Drive/holo-optimise-runs/checkpoints/`)
 - `holo4_08b_v2_opd_27b/merged_model` + **`holo4_08b_v2_opd_27b_qk75`** (record absolu 1-passe & OSWorld-G **`60,85 %`** !)
