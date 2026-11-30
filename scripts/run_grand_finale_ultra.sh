@@ -89,7 +89,7 @@ if [ "${ROLE}" = "ultra_eval" ]; then
       --base Hcompany/Holo-3.1-0.8B \
       --models "${M_V2_35B}" \
       --weights 1.0 \
-      --method linear \
+      --mode linear \
       --qk-restore 0.75 \
       --out-dir "${M_V2_35B_QK}"
   fi
@@ -99,7 +99,7 @@ if [ "${ROLE}" = "ultra_eval" ]; then
       --base Hcompany/Holo-3.1-0.8B \
       --models "${M_V2_27B}" "${M_V2_35B}" "${M_RLOO}" "${M_VENUS}" \
       --weights 0.42 0.38 0.12 0.08 \
-      --method ties \
+      --mode ties \
       --density 0.60 \
       --qk-restore 0.75 \
       --out-dir "${M_ULTRA}"
@@ -110,26 +110,28 @@ if [ "${ROLE}" = "ultra_eval" ]; then
       --base Hcompany/Holo-3.1-0.8B \
       --models "${M_V2_27B}" "${M_V2_35B}" \
       --weights 0.55 0.45 \
-      --method ties \
+      --mode ties \
       --density 0.65 \
       --qk-restore 0.85 \
       --out-dir "${M_ULTRA_85}"
   fi
 
-  echo "=== [STAGE B] Benchmarking Champions with Zoom Consistency ==="
-  eval_model_suite "${M_V2_35B_QK}" "v2opd35_qk75" 8
-  eval_model_suite "${M_ULTRA}" "ultra_v2_qk75" 8
-  eval_model_suite "${M_ULTRA_85}" "ultra_v2_qk85" 8
-  eval_model_suite "${M_V2_27B_QK}" "v2opd27_qk75" 8
-  eval_model_suite "Hcompany/Holo-3.1-0.8B" "base08b" 8
-  eval_model_suite "${M_RLOO}" "rloo27b" 8
+  # Auto-select safe batch size (4 on L4 22GB, 8 on A100 40/80GB)
+  BS=$(python3 -c 'import torch; gb=torch.cuda.get_device_properties(0).total_memory/(1024**3) if torch.cuda.is_available() else 0; print(8 if gb >= 35 else 4)')
+  echo "=== [STAGE B] Benchmarking Champions with Zoom Consistency (BS=${BS}) ==="
+  eval_model_suite "${M_V2_35B_QK}" "v2opd35_qk75" "${BS}"
+  eval_model_suite "${M_ULTRA}" "ultra_v2_qk75" "${BS}"
+  eval_model_suite "${M_ULTRA_85}" "ultra_v2_qk85" "${BS}"
+  eval_model_suite "${M_V2_27B_QK}" "v2opd27_qk75" "${BS}"
+  eval_model_suite "Hcompany/Holo-3.1-0.8B" "base08b" "${BS}"
+  eval_model_suite "${M_RLOO}" "rloo27b" "${BS}"
 
   # Also evaluate V2-OPD-27B-QK75 & Ultra with pure_reczoom (p1_threshold=0.0) on sspro200 for fair apples-to-apples!
   for pair in "${M_V2_27B_QK}:v2opd27_qk75" "${M_ULTRA}:ultra_v2_qk75" "${M_V2_35B_QK}:v2opd35_qk75"; do
     mp="${pair%%:*}"
     tg="${pair##*:}"
     if [ ! -f "${DRIVE_ROOT}/sspro200_seed42_${tg}_pure_reczoom/report.json" ]; then
-      python3 -m harness.eval_fast --model "${mp}" --split screenspot_pro --allow-test --limit 200 --seed 42 --mode recursive_zoom --p1-threshold 0.0 --p2-threshold 0.0 --batch-size 8 --run-id "sspro200_seed42_${tg}_pure_reczoom"
+      python3 -m harness.eval_fast --model "${mp}" --split screenspot_pro --allow-test --limit 200 --seed 42 --mode recursive_zoom --p1-threshold 0.0 --p2-threshold 0.0 --batch-size "${BS}" --run-id "sspro200_seed42_${tg}_pure_reczoom"
       sync_run "sspro200_seed42_${tg}_pure_reczoom"
     fi
   done
@@ -175,7 +177,7 @@ if [ "${ROLE}" = "ultra_eval" ]; then
       --zoom-crop-prob 0.50 \
       --save-every 100
   fi
-  eval_model_suite "${M_D2RL}/grpo_merged_model" "ultra_d2rl_rloo" 8
+  eval_model_suite "${M_D2RL}/grpo_merged_model" "ultra_d2rl_rloo" "${BS}"
 
   python3 -m harness.eval_router \
     --runs "${DRIVE_ROOT}/sspro200_seed42_ultra_d2rl_rloo_zc" \
@@ -190,7 +192,7 @@ if [ "${ROLE}" = "ultra_eval" ]; then
     mp="${pair%%:*}"
     tg="${pair##*:}"
     if [ ! -f "${DRIVE_ROOT}/full_sspro_${tg}_zc/report.json" ]; then
-      python3 -m harness.eval_fast --model "${mp}" --split screenspot_pro --allow-test --mode zoom_consistency --batch-size 8 --run-id "full_sspro_${tg}_zc"
+      python3 -m harness.eval_fast --model "${mp}" --split screenspot_pro --allow-test --mode zoom_consistency --batch-size "${BS}" --run-id "full_sspro_${tg}_zc"
       sync_run "full_sspro_${tg}_zc"
     fi
   done

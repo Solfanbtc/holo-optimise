@@ -78,7 +78,7 @@ if [ ! -f "${OUT_R2_QK}/model.safetensors" ]; then
     --base Hcompany/Holo-3.1-0.8B \
     --models "${OUT_R2}/merged_model" \
     --weights 1.0 \
-    --method linear \
+    --mode linear \
     --qk-restore 0.75 \
     --out-dir "${OUT_R2_QK}"
 fi

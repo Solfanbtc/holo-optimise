@@ -189,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="Hcompany/Holo-3.1-0.8B")
     parser.add_argument("--models", nargs="+", required=True, help="Candidate model directories to merge")
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--mode", choices=["ties", "linear"], default="ties")
+    parser.add_argument("--mode", "--method", dest="mode", choices=["ties", "linear"], default="ties")
+    parser.add_argument("--weights", nargs="+", type=float, default=None, help="Optional per-model weights applied across blocks")
     parser.add_argument("--density", type=float, default=0.55)
     parser.add_argument("--qk-restore", type=float, default=0.0, help="H Company Holo4 QK-Restore factor in [0,1] (1.0=exact base Q/K)")
     parser.add_argument("--recipe-json", type=Path, default=None, help="Optional JSON with block_weights & block_scales")
@@ -201,6 +202,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg = json.loads(args.recipe_json.read_text(encoding="utf-8"))
         bw = cfg.get("block_weights")
         bs = cfg.get("block_scales")
+    elif args.weights is not None:
+        w_sum = sum(args.weights) or 1.0
+        norm_w = [w / w_sum for w in args.weights]
+        bw = {blk: norm_w for blk in BLOCK_NAMES}
 
     merge_blockwise_ties(
         base_model_id=args.base,
