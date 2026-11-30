@@ -84,7 +84,7 @@ if [ "$MODE" = "teachers_and_cascade" ]; then
     OUT_SS="$DRIVE/v3_super_distill/sspro1581_${TKEY}.jsonl"
     if [ ! -f "$OUT_SS" ]; then
       python3 -m train.distill_multi_teacher label \
-        --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600 || echo "[V3-A] WARN: SSPro $TKEY skipped"
+        --input "$SSPRO_JSONL" --out "$OUT_SS" --teacher "$TKEY" --max-samples 1600 --eval-split || echo "[V3-A] WARN: SSPro $TKEY skipped"
     fi
   done
 

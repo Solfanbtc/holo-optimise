@@ -468,21 +468,28 @@ def run_single_teacher_labeler(
     max_samples: int = 3000,
     load_4bit: bool = True,
     max_image_edge: int = 1920,
+    eval_split: bool = False,
 ) -> dict[str, Any]:
-    """Run one frontier open-weight teacher on clean anti-contaminated training rows."""
+    """Run one frontier open-weight teacher on clean anti-contaminated training rows (or eval split)."""
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    from harness.models import parse_coordinates
+    from strategies.baseline import SYSTEM_PROMPT
 
     meta = TEACHER_REGISTRY.get(teacher_key, {"repo": teacher_repo or teacher_key, "family": "gui_owl"})
     repo = teacher_repo or meta["repo"]
     family = meta["family"]
 
     rows = data.load_jsonl(input_jsonl)
-    forbidden = data_builder.load_forbidden_hashes()
-    rows, n_leak = data_builder.filter_contaminated(rows, forbidden)
-    if n_leak > 0:
-        print(f"[multi_teacher:{teacher_key}] Dropped {n_leak} contaminated rows (SHA-256).", flush=True)
+    if not eval_split:
+        forbidden = data_builder.load_forbidden_hashes()
+        rows, n_leak = data_builder.filter_contaminated(rows, forbidden)
+        if n_leak > 0:
+            print(f"[multi_teacher:{teacher_key}] Dropped {n_leak} contaminated rows (SHA-256).", flush=True)
     rows = rows[:max_samples]
+    if not rows:
+        raise RuntimeError(f"[multi_teacher:{teacher_key}] Zero rows remaining in {input_jsonl}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
@@ -507,8 +514,6 @@ def run_single_teacher_labeler(
         model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
     model.eval()
 
-    from harness.prompts import build_messages, parse_holo_output
-
     digit_ids = [
         int(processor.tokenizer.encode(str(d), add_special_tokens=False)[-1])
         for d in range(10)
@@ -520,6 +525,8 @@ def run_single_teacher_labeler(
     hits = 0
     for idx, row in enumerate(rows, 1):
         img_p = Path(row["image_path"])
+        if not img_p.exists():
+            img_p = data.REPO / img_p
         if not img_p.exists():
             continue
         with Image.open(img_p) as im:
@@ -538,12 +545,28 @@ def run_single_teacher_labeler(
                     ],
                 },
             ]
+            chat_kwargs = {}
         else:
-            messages = build_messages(im_in, row["instruction"])
+            messages = [
+                {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": im_in},
+                        {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
+                    ],
+                },
+            ]
+            chat_kwargs = {"enable_thinking": False}
 
-        inputs = processor.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
-        )
+        try:
+            inputs = processor.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt", **chat_kwargs
+            )
+        except TypeError:
+            inputs = processor.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
+            )
         inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
         p_len = int(inputs["input_ids"].shape[-1])
         with torch.inference_mode():
@@ -569,8 +592,7 @@ def run_single_teacher_labeler(
         if family == "gui_owl":
             px, py = parse_universal_teacher_coords(gen_text, ow, oh)
         else:
-            parsed = parse_holo_output(gen_text, ow, oh)
-            px, py = parsed.get("x"), parsed.get("y")
+            px, py = parse_coordinates(gen_text, ow, oh)
             if px is None or py is None:
                 px, py = parse_universal_teacher_coords(gen_text, ow, oh)
 
@@ -592,6 +614,8 @@ def run_single_teacher_labeler(
                 f"[multi_teacher:{teacher_key}] {idx}/{len(rows)} | hits={hits} ({hits/max(idx,1):.1%})",
                 flush=True,
             )
+        if idx % 250 == 0:
+            data.write_jsonl(out_preds_jsonl, preds)
 
     data.write_jsonl(out_preds_jsonl, preds)
     return {"teacher": teacher_key, "repo": repo, "n": len(preds), "hits": hits, "acc": hits / max(len(preds), 1)}
@@ -622,6 +646,7 @@ def main(argv: list[str] | None = None) -> int:
     p_label.add_argument("--teacher", type=str, required=True, help="Key in TEACHER_REGISTRY or HF repo")
     p_label.add_argument("--max-samples", type=int, default=3000)
     p_label.add_argument("--no-4bit", action="store_true")
+    p_label.add_argument("--eval-split", action="store_true", help="Allow labeling held-out eval splits for cascade eval")
 
     p_fuse = sub.add_parser("fuse", help="Fuse multiple teacher JSONLs into Super-Distill + per-category splits")
     p_fuse.add_argument("--input", type=Path, required=True)
@@ -643,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
             teacher_key=args.teacher,
             max_samples=args.max_samples,
             load_4bit=not args.no_4bit,
+            eval_split=args.eval_split,
         )
         print(json.dumps(rep, indent=2))
         return 0
