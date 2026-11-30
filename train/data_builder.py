@@ -246,68 +246,69 @@ def build_showui_desktop(
         miner_model = load_model(mine_model_id)
         miner_strategy = BaselineStrategy()
 
-    ds = load_dataset("showlab/ShowUI-desktop", split="train", streaming=True)
     collected: list[dict[str, Any]] = []
     skipped_leak = 0
     skipped_easy = 0
 
-    for idx, row in enumerate(ds):
-        if len(collected) >= max_samples:
-            break
-        im: Image.Image = row["image"]
-        if not isinstance(im, Image.Image):
-            continue
-        im = im.convert("RGB")
-        w, h = im.size
-        if w < min_width:
-            continue
-
-        raw_bbox = row.get("bbox")
-        if not raw_bbox or len(raw_bbox) != 4:
-            continue
-        bbox = normalize_raw_bbox(list(raw_bbox), w, h)
-        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
-            continue
-
-        area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / float(w * h)
-        if area_ratio > max_area_ratio:
-            continue
-
-        instruction = str(row.get("instruction", "")).strip()
-        if not instruction:
-            continue
-
-        buf = io.BytesIO()
-        im.save(buf, format="PNG")
-        raw_bytes = buf.getvalue()
-        img_sha = hashlib.sha256(raw_bytes).hexdigest()
-        if img_sha in forbidden:
-            skipped_leak += 1
-            continue
-
-        if miner_model is not None and miner_strategy is not None:
-            pred = miner_strategy.predict(im, instruction, miner_model)
-            if metrics.point_in_bbox(pred.x, pred.y, bbox):
-                skipped_easy += 1
+    if max_samples > 0:
+        ds = load_dataset("showlab/ShowUI-desktop", split="train", streaming=True)
+        for idx, row in enumerate(ds):
+            if len(collected) >= max_samples:
+                break
+            im: Image.Image = row["image"]
+            if not isinstance(im, Image.Image):
+                continue
+            im = im.convert("RGB")
+            w, h = im.size
+            if w < min_width:
                 continue
 
-        img_path = img_dir / f"{img_sha[:16]}.png"
-        if not img_path.exists():
-            img_path.write_bytes(raw_bytes)
+            raw_bbox = row.get("bbox")
+            if not raw_bbox or len(raw_bbox) != 4:
+                continue
+            bbox = normalize_raw_bbox(list(raw_bbox), w, h)
+            if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+                continue
 
-        collected.append({
-            "id": f"showui_{idx:06d}",
-            "source": "showui_desktop",
-            "instruction": instruction,
-            "image_path": str(img_path),
-            "img_size": [w, h],
-            "bbox": bbox,
-            "area_ratio": round(area_ratio, 6),
-            "target_json": format_holo_target(bbox, [w, h]),
-            "image_sha256": img_sha,
-        })
-        if len(collected) % 200 == 0:
-            print(f"[data_builder] collected={len(collected)}/{max_samples} (easy_skipped={skipped_easy}, leak_skipped={skipped_leak})", flush=True)
+            area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / float(w * h)
+            if area_ratio > max_area_ratio:
+                continue
+
+            instruction = str(row.get("instruction", "")).strip()
+            if not instruction:
+                continue
+
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            raw_bytes = buf.getvalue()
+            img_sha = hashlib.sha256(raw_bytes).hexdigest()
+            if img_sha in forbidden:
+                skipped_leak += 1
+                continue
+
+            if miner_model is not None and miner_strategy is not None:
+                pred = miner_strategy.predict(im, instruction, miner_model)
+                if metrics.point_in_bbox(pred.x, pred.y, bbox):
+                    skipped_easy += 1
+                    continue
+
+            img_path = img_dir / f"{img_sha[:16]}.png"
+            if not img_path.exists():
+                img_path.write_bytes(raw_bytes)
+
+            collected.append({
+                "id": f"showui_{idx:06d}",
+                "source": "showui_desktop",
+                "instruction": instruction,
+                "image_path": str(img_path),
+                "img_size": [w, h],
+                "bbox": bbox,
+                "area_ratio": round(area_ratio, 6),
+                "target_json": format_holo_target(bbox, [w, h]),
+                "image_sha256": img_sha,
+            })
+            if len(collected) % 200 == 0:
+                print(f"[data_builder] collected={len(collected)}/{max_samples} (easy_skipped={skipped_easy}, leak_skipped={skipped_leak})", flush=True)
 
     if os_atlas_linux > 0:
         collected.extend(
