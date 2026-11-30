@@ -36,6 +36,11 @@ from strategies.reground_arbiter import (
     make_reground_patch,
     score_reground_candidate,
 )
+from strategies.zoom_consistency import (
+    aggregate_zoom_consistency,
+    compute_zoom_consistency,
+    needs_uncertainty_recovery,
+)
 from strategies.trained_zoom import compute_crop_box
 
 REPO = Path(__file__).resolve().parent.parent
@@ -249,8 +254,17 @@ def run_fast_eval(
             tot_ms = [ms1] * len(batch_rows)
             passes = [1] * len(batch_rows)
             raws = list(t1)
+            zc_12_list: list[float | None] = [None] * len(batch_rows)
+            zc_23_list: list[float | None] = [None] * len(batch_rows)
+            p2_xy_list: list[tuple[float, float] | None] = [None] * len(batch_rows)
 
-            if mode in {"recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament", "recursive_zoom_reground"}:
+            if mode in {
+                "recursive_zoom",
+                "recursive_zoom_verified",
+                "recursive_zoom_tournament",
+                "recursive_zoom_reground",
+                "zoom_consistency",
+            }:
                 cand_lists: list[list[tuple[float, float]]] = [
                     [(x, y)] if (x is not None and y is not None) else [] for x, y in p1_xy
                 ]
@@ -260,7 +274,7 @@ def run_fast_eval(
                 # Pass 2: 0.50x crop upscaled 2.0x (skip ultra-confident Pass 1 clicks!)
                 p2_indices = [
                     i for i, (x, y) in enumerate(p1_xy)
-                    if x is not None and y is not None and lp1[i] < p1_threshold
+                    if x is not None and y is not None and (mode == "zoom_consistency" or lp1[i] < p1_threshold)
                 ]
                 p2_crops, p2_boxes, p2_dims, p2_instrs = [], [], [], []
                 for i in p2_indices:
@@ -271,6 +285,7 @@ def run_fast_eval(
                     p2_instrs.append(instrs[i])
 
                 p3_indices: list[int] = []
+                rec_indices: list[int] = []
                 if p2_crops:
                     t2, lp2, in2, out2, ms2 = _batched_generate(model, processor, p2_crops, p2_instrs, device)
                     for k, i in enumerate(p2_indices):
@@ -295,14 +310,64 @@ def run_fast_eval(
                             fy = max(0.0, min(float(h - 1), by1 + ly))
                             final_xy[i] = (fx, fy)
                             final_lp[i] = lp2[k]
+                            p2_xy_list[i] = (fx, fy)
+                            zc12 = compute_zoom_consistency(p1_xy[i], (fx, fy), p2_boxes[k])
+                            zc_12_list[i] = zc12
                             cand_lists[i].append((fx, fy))
                             staged_cands[i].append((fx, fy, 1))
-                            # Early stop if Pass 2 is already confident OR converged tightly with Pass 1!
-                            converged = math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) <= 0.012 * diag
-                            if not converged and lp2[k] < p2_threshold:
-                                p3_indices.append(i)
+                            # Om Labs + DiMo-GUI uncertainty recovery when Pass 2 jumped far from Pass 1!
+                            if mode == "zoom_consistency" and needs_uncertainty_recovery(zc12, tau_recover=0.65):
+                                rec_indices.append(i)
+                            else:
+                                # Early stop if Pass 2 is already confident OR converged tightly with Pass 1!
+                                converged = math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) <= 0.012 * diag
+                                if mode == "zoom_consistency":
+                                    if not (zc12 >= 0.96 and lp2[k] >= -0.06):
+                                        p3_indices.append(i)
+                                elif not converged and lp2[k] < p2_threshold:
+                                    p3_indices.append(i)
                         else:
+                            zc_12_list[i] = 0.0
                             p3_indices.append(i)
+
+                # DiMo-GUI wider recovery pass (0.60x @ 1.8x) centered on jumped Pass 2 click
+                if rec_indices:
+                    r_crops, r_boxes, r_dims, r_instrs = [], [], [], []
+                    for i in rec_indices:
+                        cx, cy = final_xy[i]
+                        up_r, box_r, cw_r, ch_r = _make_upscaled_crop(images[i], cx, cy, 0.60, 1.8)
+                        r_crops.append(up_r)
+                        r_boxes.append(box_r)
+                        r_dims.append((cw_r, ch_r))
+                        r_instrs.append(instrs[i])
+                    tr, lpr, inr, outr, msr = _batched_generate(model, processor, r_crops, r_instrs, device)
+                    for k, i in enumerate(rec_indices):
+                        cw, ch = r_dims[k]
+                        bx1, by1, _, _ = r_boxes[k]
+                        w, h = images[i].size
+                        lx, ly = models.parse_coordinates(tr[k], cw, ch)
+                        tot_in[i] += inr[k]
+                        tot_out[i] += outr[k]
+                        tot_ms[i] += msr
+                        passes[i] += 1
+                        raws[i] = f"{raws[i]} | R:{tr[k]}"
+                        valid_r = (
+                            lx is not None and ly is not None
+                            and 0.04 * cw <= lx <= 0.96 * cw
+                            and 0.04 * ch <= ly <= 0.96 * ch
+                            and lpr[k] >= final_lp[i] - 0.35
+                        )
+                        if valid_r:
+                            fx = max(0.0, min(float(w - 1), bx1 + lx))
+                            fy = max(0.0, min(float(h - 1), by1 + ly))
+                            zc_rec = compute_zoom_consistency(final_xy[i], (fx, fy), r_boxes[k])
+                            zc_12_list[i] = max(zc_12_list[i] or 0.0, zc_rec)
+                            final_xy[i] = (fx, fy)
+                            final_lp[i] = lpr[k]
+                            p2_xy_list[i] = (fx, fy)
+                            cand_lists[i].append((fx, fy))
+                            staged_cands[i].append((fx, fy, 1))
+                        p3_indices.append(i)
 
                 # Pass 3: 0.25x tight crop upscaled 2.5x (+ shifted 0.35x@2.2x in tournament/reground modes!)
                 if p3_indices:
@@ -336,10 +401,15 @@ def run_fast_eval(
                         if valid_p3:
                             fx3 = max(0.0, min(float(w - 1), bx1 + lx))
                             fy3 = max(0.0, min(float(h - 1), by1 + ly))
+                            if stg == 3:
+                                prev_anchor = p2_xy_list[i] or p1_xy[i]
+                                zc_23_list[i] = compute_zoom_consistency(prev_anchor, (fx3, fy3), box)
                             final_xy[i] = (fx3, fy3)
                             final_lp[i] = lp3[k]
                             cand_lists[i].append((fx3, fy3))
                             staged_cands[i].append((fx3, fy3, stg))
+                        elif stg == 3 and zc_23_list[i] is None:
+                            zc_23_list[i] = 0.0
 
                 # Native In-Distribution Self-Consistency Re-Grounding Arbiter
                 if mode == "recursive_zoom_reground":
@@ -433,6 +503,13 @@ def run_fast_eval(
                     "pred_x": px,
                     "pred_y": py,
                     "confidence": math.exp(max(-8.0, min(0.0, final_lp[i]))),
+                    "zoom_consistency": (
+                        aggregate_zoom_consistency(zc_12_list[i], zc_23_list[i])
+                        if (zc_12_list[i] is not None or zc_23_list[i] is not None)
+                        else None
+                    ),
+                    "zc_12": zc_12_list[i],
+                    "zc_23": zc_23_list[i],
                     "hit": hit,
                     "reward": rew,
                     "latency_ms": tot_ms[i],
@@ -471,7 +548,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", default="dev_confirm")
     parser.add_argument(
         "--mode",
-        choices=["baseline", "recursive_zoom", "recursive_zoom_verified", "recursive_zoom_tournament", "recursive_zoom_reground"],
+        choices=[
+            "baseline",
+            "recursive_zoom",
+            "recursive_zoom_verified",
+            "recursive_zoom_tournament",
+            "recursive_zoom_reground",
+            "zoom_consistency",
+        ],
         default="baseline",
     )
     parser.add_argument("--batch-size", type=int, default=8)

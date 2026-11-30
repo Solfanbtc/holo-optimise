@@ -239,9 +239,13 @@ def train_opd_v2(
     on_policy_prob: float = 0.50,
     align_hidden: bool = True,
     hidden_weight: float = 0.15,
-    kl_mode: str = "reverse_kl",
+    kl_mode: str = "skew_rkl",
     alpha_kl: float = 0.70,
     temperature: float = 1.5,
+    use_taid: bool = False,
+    taid_min: float = 0.40,
+    use_copd: bool = False,
+    copd_weight: float = 0.25,
     epochs: int = 1,
     lr: float = 2e-5,
     grad_accum: int = 8,
@@ -433,21 +437,35 @@ def train_opd_v2(
 
             # Align teacher logits to student tail length if prompt lengths differ slightly.
             comp_len = s_logits.shape[1] - prompt_len
+            cur_taid = (
+                taid_min + (1.0 - taid_min) * min(1.0, opt_step / max(1, total_steps))
+                if use_taid
+                else 1.0
+            )
             if t_logits.shape[1] != s_logits.shape[1]:
                 t_tail = t_logits[:, -(comp_len + 1) :, :]
                 s_tail = s_logits[:, -(comp_len + 1) :, :]
                 y_tail = labels[:, -(comp_len + 1) :]
-                loss, ce_v, kl_v = weighted_opd_loss(
-                    s_tail, t_tail, y_tail, tok_weights,
-                    use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
-                    temperature=temperature, kl_mode=kl_mode,
-                )
             else:
-                loss, ce_v, kl_v = weighted_opd_loss(
-                    s_logits, t_logits, labels, tok_weights,
-                    use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
-                    temperature=temperature, kl_mode=kl_mode,
+                t_tail, s_tail, y_tail = t_logits, s_logits, labels
+
+            loss, ce_v, kl_v = weighted_opd_loss(
+                s_tail, t_tail, y_tail, tok_weights,
+                use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
+                temperature=temperature, kl_mode=kl_mode, taid_alpha=cur_taid,
+            )
+
+            # UC Merced cOPD (arXiv:2611.28359): dual-branch contrastive distillation using
+            # the frozen base student (`disable_adapter()`) as a zero-VRAM weak reference!
+            if use_copd and t_hit and copd_weight > 0.0:
+                with torch.inference_mode():
+                    with student.disable_adapter():
+                        w_logits = student(**s_batch).logits
+                w_tail = w_logits[:, -(comp_len + 1) :, :] if w_logits.shape[1] != s_tail.shape[1] else w_logits
+                c_loss = copd_dual_branch_loss(
+                    s_tail, t_tail, w_tail, y_tail, token_weights=tok_weights,
                 )
+                loss = loss + copd_weight * c_loss
 
             hid_v = 0.0
             if align_hidden and projector is not None and t_hit:
@@ -515,6 +533,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kl-mode", choices=["reverse_kl", "skew_rkl", "js", "forward_kl"], default="skew_rkl")
     parser.add_argument("--alpha-kl", type=float, default=0.70)
     parser.add_argument("--temperature", type=float, default=1.5)
+    parser.add_argument("--taid", action="store_true", help="Enable Sakana AI TAID adaptive teacher interpolation")
+    parser.add_argument("--taid-min", type=float, default=0.40)
+    parser.add_argument("--copd", action="store_true", help="Enable UC Merced cOPD dual-branch contrastive distillation")
+    parser.add_argument("--copd-weight", type=float, default=0.25)
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--grad-accum", type=int, default=8)
@@ -537,6 +559,10 @@ def main(argv: list[str] | None = None) -> int:
         kl_mode=args.kl_mode,
         alpha_kl=args.alpha_kl,
         temperature=args.temperature,
+        use_taid=args.taid,
+        taid_min=args.taid_min,
+        use_copd=args.copd,
+        copd_weight=args.copd_weight,
         epochs=args.epochs,
         lr=args.lr,
         grad_accum=args.grad_accum,

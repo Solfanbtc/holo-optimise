@@ -173,7 +173,7 @@ def train_grpo(
         device_map="auto" if device == "cuda" else None,
     )
     vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if device == "cuda" else 0.0
-    if device == "cuda" and vram_gb < 32.0:
+    if device == "cuda" and vram_gb < 45.0:
         base_model.gradient_checkpointing_enable()
         base_model.enable_input_require_grads()
     lora_cfg = LoraConfig(
