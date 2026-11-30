@@ -192,3 +192,46 @@ def test_computer_use_agent_fast_abstention_and_escalation() -> None:
     assert a3.escalated
     assert a3.to_pyautogui_code() == "pyautogui.doubleClick(412, 220)"
     assert agent_esc.stats["escalated_clicks"] == 1
+
+
+def test_quality_aware_prefix_gate_and_cross_tokenizer_soft_digit_kl() -> None:
+    import torch
+    from train.distill_v2_opd import cross_tokenizer_digit_soft_kl, quality_aware_prefix_gate
+    from train.distill_multi_teacher import fuse_digit_probs
+
+    # Target x in [760, 800], y in [200, 240] on 1000x1000 screen.
+    # Student generated wrong x='482' (doomed after '4'!) and right y='215'.
+    toks = ['{"x":', "4", "8", "2", ',"y":', "2", "1", "5", "}"]
+    gate = quality_aware_prefix_gate(toks, [760, 200, 800, 240], (1000, 1000))
+    # First diverging digit '4' MUST stay 1.0; doomed '8' and '2' MUST be gated to 0.0!
+    assert gate[1] == 1.0
+    assert gate[2] == 0.0
+    assert gate[3] == 0.0
+    # Valid y='215' stays 1.0 throughout!
+    assert gate[5] == 1.0 and gate[6] == 1.0 and gate[7] == 1.0
+
+    # Cross-tokenizer 10-way Soft-Digit KL produces valid gradients.
+    vocab = 32
+    digit_ids = list(range(10, 20))
+    s_logits = torch.zeros((1, len(toks) + 1, vocab), requires_grad=True)
+    labels = torch.tensor([[-100] + [1] * len(toks)])
+    t_probs = [[0.05] * 10 for _ in range(6)]
+    t_probs[0][7] = 0.55  # sharp peak on digit 7
+    loss = cross_tokenizer_digit_soft_kl(s_logits, labels, toks, digit_ids, t_probs, temperature=1.5)
+    assert float(loss.item()) > 0.0
+    loss.backward()
+    assert s_logits.grad is not None and float(s_logits.grad.abs().sum().item()) > 0.0
+
+    # Multi-teacher soft digit fusion normalizes cleanly.
+    fused = fuse_digit_probs(
+        ["indeed_ui_32b", "kv_ground_8b"],
+        {
+            "indeed_ui_32b": {"s1": [[0.8] + [0.02] * 9]},
+            "kv_ground_8b": {"s1": [[0.6] + [0.04] * 9]},
+        },
+        "s1",
+        {"indeed_ui_32b": 0.85, "kv_ground_8b": 0.80},
+    )
+    assert fused is not None and len(fused) == 1
+    assert abs(sum(fused[0]) - 1.0) < 1e-4
+    assert fused[0][0] > 0.65

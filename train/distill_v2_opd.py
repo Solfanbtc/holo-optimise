@@ -66,6 +66,113 @@ def digit_position_weights(token_strs: list[str]) -> list[float]:
     return [w / max(mean_w, 1e-6) for w in weights]
 
 
+def quality_aware_prefix_gate(
+    token_strs: list[str],
+    bbox: list[float],
+    img_size: tuple[int, int] | list[int],
+) -> list[float]:
+    """Trust-the-Right-Teacher (Huang et al., Oct 2026) correctness-aware prefix gate.
+
+    In on-policy distillation, if the student emits a wrong leading digit (e.g. '4' when
+    the valid normalized x-range is [760, 805]), the teacher forced to continue '4__' can
+    no longer land inside the ground-truth bbox, producing corrupted downstream KL signals.
+    This gate keeps weight 1.0 on the first diverging digit (maximum corrective signal) and
+    sets weight 0.0 on downstream digits whose prefix is already strictly outside the bbox.
+    """
+    n = len(token_strs)
+    if n == 0:
+        return []
+    ow, oh = max(float(img_size[0]), 1.0), max(float(img_size[1]), 1.0)
+    lo_x = max(0, int(math.floor((float(bbox[0]) / ow) * 1000.0)) - 2)
+    hi_x = min(1000, int(math.ceil((float(bbox[2]) / ow) * 1000.0)) + 2)
+    lo_y = max(0, int(math.floor((float(bbox[1]) / oh) * 1000.0)) - 2)
+    hi_y = min(1000, int(math.ceil((float(bbox[3]) / oh) * 1000.0)) + 2)
+    ranges = [(lo_x, hi_x), (lo_y, hi_y)]
+
+    gate = [1.0] * n
+    coord_idx = 0
+    i = 0
+    while i < n:
+        if token_strs[i].strip().isdigit():
+            j = i
+            while j < n and token_strs[j].strip().isdigit():
+                j += 1
+            if coord_idx < 2:
+                lo, hi = ranges[coord_idx]
+                coord_idx += 1
+                # Walk single-character digits; check whether prefix BEFORE position k can still hit [lo, hi].
+                prefix_str = ""
+                total_chars = sum(len(token_strs[p].strip()) for p in range(i, j))
+                chars_so_far = 0
+                for p in range(i, j):
+                    tok_d = token_strs[p].strip()
+                    if prefix_str:
+                        rem_chars = max(0, total_chars - chars_so_far)
+                        pval = int(prefix_str)
+                        min_reach = pval * (10 ** rem_chars)
+                        max_reach = (pval + 1) * (10 ** rem_chars) - 1
+                        if max_reach < lo or min_reach > hi:
+                            gate[p] = 0.0
+                    prefix_str += tok_d
+                    chars_so_far += len(tok_d)
+            i = j
+        else:
+            i += 1
+    return gate
+
+
+def cross_tokenizer_digit_soft_kl(
+    student_logits,
+    labels,
+    comp_tokens: list[str],
+    digit_token_ids: list[int],
+    teacher_digit_probs: list[list[float]],
+    *,
+    temperature: float = 1.5,
+):
+    """Cross-Tokenizer Exact Digit-Subspace Soft-KL (bridges Qwen3-VL -> Qwen3.5!).
+
+    Every VLM tokenizer encodes decimal digits '0'..'9' as single tokens. Given a
+    teacher's 10-way softmax distribution over '0'..'9' at each coordinate digit position
+    (e.g. fused from Indeed-UI-32B + KV-Ground-8B + Holo4-27B), we compute exact KL on
+    the 10-class digit subspace of `student_logits` with zero vocabulary mismatch.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    shift_s = student_logits[:, :-1, :].float()
+    shift_y = labels[:, 1:]
+    mask = shift_y != -100
+    s_sel = shift_s[mask]
+    if s_sel.shape[0] == 0 or not teacher_digit_probs or len(digit_token_ids) != 10:
+        return shift_s.sum() * 0.0
+
+    digit_positions = [idx for idx, t in enumerate(comp_tokens) if len(t.strip()) == 1 and t.strip().isdigit()]
+    n_align = min(len(digit_positions), len(teacher_digit_probs), s_sel.shape[0])
+    if n_align == 0:
+        return shift_s.sum() * 0.0
+
+    d_ids = torch.tensor(digit_token_ids, device=s_sel.device, dtype=torch.long)
+    losses = []
+    for k in range(n_align):
+        pos = digit_positions[k]
+        if pos >= s_sel.shape[0]:
+            continue
+        t_p = torch.tensor(teacher_digit_probs[k], device=s_sel.device, dtype=torch.float32)
+        if t_p.numel() != 10 or float(t_p.sum()) <= 0.0:
+            continue
+        t_p = (t_p / t_p.sum().clamp_min(1e-8)).clamp_min(1e-6)
+        s_d_logits = s_sel[pos, d_ids] / temperature
+        s_logp = F.log_softmax(s_d_logits, dim=-1)
+        # Forward KL on the 10-way digit subspace preserves teacher spatial uncertainty (e.g. 4 vs 5).
+        kl = (t_p * (t_p.log() - s_logp)).sum() * (temperature ** 2)
+        losses.append(kl)
+
+    if not losses:
+        return shift_s.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def weighted_opd_loss(
     student_logits,
     teacher_logits,
@@ -427,7 +534,10 @@ def train_opd_v2(
                     labels = gen_ids.clone()
                     labels[:, :prompt_len] = -100
                     comp_tokens = [processor.decode([int(tid)]) for tid in gen_ids[0, prompt_len:]]
-                    tok_weights = digit_position_weights(comp_tokens)
+                    base_w = digit_position_weights(comp_tokens)
+                    qa_gate = quality_aware_prefix_gate(comp_tokens, bbox, (ow, oh))
+                    gated_w = [w * g for w, g in zip(base_w, qa_gate)]
+                    tok_weights = gated_w if sum(gated_w) > 1e-6 else base_w
 
             if not do_on_policy:
                 s_full = s_prompt + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
@@ -516,6 +626,20 @@ def train_opd_v2(
                     s_tail, t_target_tail, w_tail, y_tail, token_weights=tok_weights,
                 )
                 loss = loss + copd_weight * c_loss
+
+            # Cross-Tokenizer Multi-Teacher Exact Digit-Subspace Soft-KL (if row carries 10-way digit probs!)
+            row_digit_probs = row.get("teacher_digit_probs")
+            if row_digit_probs and not do_on_policy:
+                if not hasattr(processor, "_cached_digit_ids"):
+                    processor._cached_digit_ids = [
+                        int(processor.tokenizer.encode(str(d), add_special_tokens=False)[-1])
+                        for d in range(10)
+                    ]
+                d_kl = cross_tokenizer_digit_soft_kl(
+                    s_tail, y_tail, comp_tokens, processor._cached_digit_ids, row_digit_probs,
+                    temperature=temperature,
+                )
+                loss = loss + 0.35 * d_kl
 
             hid_v = 0.0
             if align_hidden and projector is not None and t_hit:

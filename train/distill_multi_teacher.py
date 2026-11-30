@@ -312,11 +312,42 @@ def synthesize_zoom_crops_for_row(
     return out_rows
 
 
+def fuse_digit_probs(
+    hitting_teachers: list[str],
+    teacher_digit_probs: dict[str, dict[str, list[list[float]]]],
+    sample_id: str,
+    cat_scores: dict[str, float],
+) -> list[list[float]] | None:
+    """Fuse 10-way digit probability vectors across hitting cross-tokenizer teachers."""
+    usable: list[tuple[float, list[list[float]]]] = []
+    for tname in hitting_teachers:
+        dp = teacher_digit_probs.get(tname, {}).get(sample_id)
+        if dp and all(len(v) == 10 for v in dp):
+            usable.append((max(0.05, float(cat_scores.get(tname, 0.5))), dp))
+    if not usable:
+        return None
+    # Keep teachers whose coordinate digit length matches the highest-weighted teacher.
+    usable.sort(key=lambda x: x[0], reverse=True)
+    target_len = len(usable[0][1])
+    aligned = [(w, dp) for w, dp in usable if len(dp) == target_len]
+    w_sum = sum(w for w, _ in aligned)
+    fused: list[list[float]] = []
+    for pos in range(target_len):
+        vec = [0.0] * 10
+        for w, dp in aligned:
+            for d in range(10):
+                vec[d] += (w / w_sum) * float(dp[pos][d])
+        s = sum(vec)
+        fused.append([round(v / max(s, 1e-8), 5) for v in vec])
+    return fused
+
+
 def fuse_multi_teacher_dataset(
     rows: list[dict[str, Any]],
     teacher_preds: dict[str, dict[str, tuple[float, float]]],
     out_dir: Path,
     *,
+    teacher_digit_probs: dict[str, dict[str, list[list[float]]]] | None = None,
     min_agreeing_teachers: int = 1,
     synthesize_zoom: bool = False,
     zoom_scales: tuple[float, ...] = (0.50, 0.25),
@@ -335,6 +366,7 @@ def fuse_multi_teacher_dataset(
     per_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
     dropped_noisy = 0
     zoom_added = 0
+    soft_digit_attached = 0
 
     for row in rows:
         click_xy, winner, hitting = select_best_teacher_click(row, teacher_preds, champion_matrix)
@@ -351,6 +383,13 @@ def fuse_multi_teacher_dataset(
         enriched["teacher_consensus_count"] = len(hitting)
         enriched["zoom_scale"] = 1.0
 
+        if teacher_digit_probs:
+            cat_scores = (champion_matrix.get(cat) or {}).get("scores") or {}
+            fused_dp = fuse_digit_probs(hitting, teacher_digit_probs, str(row["id"]), cat_scores)
+            if fused_dp:
+                enriched["teacher_digit_probs"] = fused_dp
+                soft_digit_attached += 1
+
         unified.append(enriched)
         per_cat[cat].append(enriched)
 
@@ -359,6 +398,7 @@ def fuse_multi_teacher_dataset(
                 enriched, click_xy, crop_dir, scales=zoom_scales, rng=rng
             )
             for zr in z_rows:
+                zr.pop("teacher_digit_probs", None)  # crop coords differ from full-screen digit probs
                 unified.append(zr)
                 per_cat[cat].append(zr)
                 zoom_added += 1
@@ -371,6 +411,7 @@ def fuse_multi_teacher_dataset(
         "input_rows": len(rows),
         "verified_base_rows": len(unified) - zoom_added,
         "dropped_noisy_rows": dropped_noisy,
+        "soft_digit_rows": soft_digit_attached,
         "zoom_trajectory_rows": zoom_added,
         "total_super_distill_rows": len(unified),
         "per_category_counts": {cat: len(per_cat.get(cat, [])) for cat in CATEGORIES},
@@ -432,6 +473,13 @@ def run_single_teacher_labeler(
 
     from harness.prompts import build_messages, parse_holo_output
 
+    digit_ids = [
+        int(processor.tokenizer.encode(str(d), add_special_tokens=False)[-1])
+        for d in range(10)
+    ]
+    digit_id_set = set(digit_ids)
+    digit_ids_t = torch.tensor(digit_ids, device=device, dtype=torch.long)
+
     preds: list[dict[str, Any]] = []
     hits = 0
     for idx, row in enumerate(rows, 1):
@@ -463,8 +511,24 @@ def run_single_teacher_labeler(
         inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
         p_len = int(inputs["input_ids"].shape[-1])
         with torch.inference_mode():
-            out_ids = model.generate(**inputs, max_new_tokens=64, do_sample=False)
-        gen_text = processor.decode(out_ids[0, p_len:], skip_special_tokens=True).strip()
+            gen = model.generate(
+                **inputs,
+                max_new_tokens=64,
+                do_sample=False,
+                output_scores=True,
+                return_dict_in_generate=True,
+            )
+        gen_seq = gen.sequences[0, p_len:]
+        gen_text = processor.decode(gen_seq, skip_special_tokens=True).strip()
+
+        # Extract exact 10-way soft probability distribution over '0'..'9' at every digit token!
+        digit_probs_row: list[list[float]] = []
+        for step_i, tid_t in enumerate(gen_seq):
+            tid = int(tid_t.item())
+            if tid in digit_id_set and step_i < len(gen.scores):
+                d_logits = gen.scores[step_i][0, digit_ids_t].float()
+                d_p = torch.softmax(d_logits / 1.5, dim=-1).cpu().tolist()
+                digit_probs_row.append([round(float(v), 5) for v in d_p])
 
         if family == "gui_owl":
             px, py = parse_gui_owl_coords(gen_text, ow, oh)
@@ -482,6 +546,7 @@ def run_single_teacher_labeler(
             "pred_x": px,
             "pred_y": py,
             "hit": ok,
+            "digit_probs": digit_probs_row,
             "raw": gen_text,
         })
         if idx % 100 == 0 or idx == len(rows):
@@ -494,15 +559,19 @@ def run_single_teacher_labeler(
     return {"teacher": teacher_key, "repo": repo, "n": len(preds), "hits": hits, "acc": hits / max(len(preds), 1)}
 
 
-def load_teacher_preds_file(path: Path) -> dict[str, tuple[float, float]]:
-    """Load `id -> (x, y)` from either a labeler JSONL or standard harness `predictions.jsonl`."""
-    out: dict[str, tuple[float, float]] = {}
+def load_teacher_preds_file(path: Path) -> tuple[dict[str, tuple[float, float]], dict[str, list[list[float]]]]:
+    """Load `id -> (x, y)` and optional `id -> digit_probs` from a labeler or harness JSONL."""
+    coords: dict[str, tuple[float, float]] = {}
+    dprobs: dict[str, list[list[float]]] = {}
     for row in data.load_jsonl(path):
+        sid = str(row["id"])
         px = row.get("pred_x") if "pred_x" in row else row.get("x")
         py = row.get("pred_y") if "pred_y" in row else row.get("y")
         if px is not None and py is not None:
-            out[str(row["id"])] = (float(px), float(py))
-    return out
+            coords[sid] = (float(px), float(py))
+        if row.get("digit_probs"):
+            dprobs[sid] = row["digit_probs"]
+    return coords, dprobs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -542,14 +611,19 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = data.load_jsonl(args.input)
     teacher_preds: dict[str, dict[str, tuple[float, float]]] = {}
+    teacher_dprobs: dict[str, dict[str, list[list[float]]]] = {}
     for spec in args.teacher_pred:
         name, path_str = spec.split("=", 1)
-        teacher_preds[name.strip()] = load_teacher_preds_file(Path(path_str.strip()))
+        t_c, t_dp = load_teacher_preds_file(Path(path_str.strip()))
+        teacher_preds[name.strip()] = t_c
+        if t_dp:
+            teacher_dprobs[name.strip()] = t_dp
 
     summary = fuse_multi_teacher_dataset(
         rows,
         teacher_preds,
         args.out_dir,
+        teacher_digit_probs=teacher_dprobs,
         min_agreeing_teachers=args.min_agree,
         synthesize_zoom=args.synthesize_zoom,
     )
