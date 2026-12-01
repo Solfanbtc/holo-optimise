@@ -1,11 +1,12 @@
 # MEMORY — Holo-Optimise (`Hcompany/Holo-3.1-0.8B` -> `70%+` ScreenSpot-Pro)
 
-*Dernière mise à jour : 1 déc. 2026 (`02h18` CET) — Branche `feat/arbiter-and-data`, PR #2 (`99` tests au vert).*
+*Dernière mise à jour : 1 déc. 2026 (`07h19` CET) — Branche `feat/arbiter-and-data`, PR #2 (`99` tests au vert).*
 
 ## 1. Objectif & Position actuelle
 - **Double cible** :
   1. **`#1` mondial `< 1B` & Grounding UI Card H Company (6 benchmarks)** : pousser `Hcompany/Holo-3.1-0.8B` vers `69–74 %` sur `ScreenSpot-Pro` et `~78–80 %` de moyenne sur les 6 benchmarks H Company (`ScreenSpot-v2 1 272`, `WebClick 1 634`, `Showdown 557`, `GroundUI-1K 1 000`, `OSWorld-G 470`, `ScreenSpot-Pro 1 581`).
-  2. **Top 3 mondial absolu (`> 85,1 %`) sur `ScreenSpot-Pro`** via `HoloCascade 4-Way KDE` (`Indeed-UI-32B` + `KV-Ground-8B` + `Holo4-27B` + `Holo-0.8B`) — **déjà à `78,43 %` sur `1 581 / 1 581`** (`+4,36 pts` vs `Indeed-UI-32B` solo `74,07 %`, **`p = 1,40e-6`**, **égale `Holo2-235B-A22B Agentic` `78,5 %`**, Union Oracle 4-voies **`89,88 %`** !) avant même le Finalizer 4K natif `3840px` !
+  2. **Top 3 mondial absolu (`> 85,1 %`) sur `ScreenSpot-Pro`** via `HoloCascade 5-Way KDE` (`Indeed-UI-32B` `74,07 %` + `GUI-Owl-1.5-32B` `74,19 %` + `KV-Ground-8B` `72,61 %` + `Holo4-27B` `70,40 %` + `Holo-0.8B` `61,80 %`) — **déjà à `79,13 %` (`1 251 / 1 581`)**, **`+4,94 pts` devant tout 32B seul**, **bat `Holo2-235B-A22B Agentic` (`78,5 %`, `#7` mondial)** en `1920px` sans Finalizer 4K, avec un **Oracle 5-voies de `91,08 %` (`1 440 / 1 581`)** !
+  3. **Labellisation Soft-Digit `10-way` en cours sur A100-80GB** : `preds_kv_ground_8b.jsonl` déjà à `1 900 / 2 500` (`81,68 %`, `dp=1 900`) -> enchaîne les 5 autres familles puis `Holo-0.8B-V3-Super` + 6 LoRA domaine !
 - **Second Brain Obsidian vivant** : `/Users/paul/vault/post-training/` + moteur RAG hybride `ptbrain` (`SQLite FTS5 BM25`, `< 5 ms`, `13` notes, `0` wikilink cassé).
 
 ## 2. Scoreboard vérifié (chiffres bruts `report.json` / `predictions.jsonl` sur Drive)
