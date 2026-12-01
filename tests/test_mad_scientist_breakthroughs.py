@@ -223,3 +223,79 @@ def test_train_dual_head_helpers_and_gradient_step():
         opt.step()
     loss1, _, _ = v2p_grounding_loss(head(actor_h, patch_h), 8, 10, (0.2, 0.3, 0.4, 0.5))
     assert float(loss1.item()) < float(loss0.item()) * 0.5
+
+
+def test_deltanet_cyclic_roll_bijection_and_top_toolbar_recency():
+    from PIL import Image
+    from strategies.deltanet_scan_reversal import roll_for_deltanet_recency
+
+    img = Image.new("RGB", (3840, 2160), (20, 20, 20))
+    # Paint bright unique marker inside top toolbar (y = 80 -> 3.7% from top)
+    img.putpixel((500, 80), (250, 10, 10))
+    rolled, rmap = roll_for_deltanet_recency(img, shift_frac=0.78)
+    assert rolled.size == (3840, 2160)
+    rx, ry = rmap.to_rolled(500.0, 80.0)
+    # Top toolbar moved to bottom (> 78% of height -> scanned LAST by GatedDeltaNet!)
+    assert ry > 0.78 * 2160
+    assert rolled.getpixel((int(rx), int(ry))) == (250, 10, 10)
+    ox, oy = rmap.to_original(rx, ry)
+    assert abs(ox - 500.0) < 1e-6 and abs(oy - 80.0) < 1e-6
+
+
+def test_ordinal_geometric_digit_loss_is_strictly_monotonic():
+    import torch
+    from train.distill_v2_opd import ordinal_geometric_digit_loss
+
+    # 10-way digit ids = 10..19; completion tokens for `{"x":500,"y":300}`
+    digit_ids = list(range(10, 20))
+    comp_tokens = ['{"x":', "5", "0", "0", ',"y":', "3", "0", "0", "}"]
+    seq_len = len(comp_tokens) + 1
+    labels = torch.tensor([[-100] + [1] * len(comp_tokens)], dtype=torch.long)
+
+    def make_logits(hundreds_digit: int):
+        logits = torch.full((1, seq_len, 30), -10.0)
+        # Position 1 in comp_tokens -> index 1 in shift_s (since mask skips -100 at index 0)
+        logits[0, 1, 10 + hundreds_digit] = 10.0  # x hundreds
+        logits[0, 2, 10 + 0] = 10.0
+        logits[0, 3, 10 + 0] = 10.0
+        logits[0, 5, 10 + 3] = 10.0
+        logits[0, 6, 10 + 0] = 10.0
+        logits[0, 7, 10 + 0] = 10.0
+        return logits
+
+    l_exact = float(ordinal_geometric_digit_loss(make_logits(5), labels, comp_tokens, digit_ids).item())
+    l_near = float(ordinal_geometric_digit_loss(make_logits(4), labels, comp_tokens, digit_ids).item())
+    l_far = float(ordinal_geometric_digit_loss(make_logits(9), labels, comp_tokens, digit_ids).item())
+    assert l_exact < 1e-3
+    assert l_exact < l_near < l_far  # Strict geometric ordering: 5 < 4 < 9!
+
+
+def test_learned_meta_arbiter_groupkfold_synthetic():
+    from strategies.learned_meta_arbiter import fit_eval_groupkfold_arbiter, select_uncertain_for_escalation
+
+    rows = []
+    exp_a, exp_b, exp_c = {}, {}, {}
+    for i in range(40):
+        sid = f"s{i}"
+        app = f"app_{i % 6}"
+        rows.append({"id": sid, "application": app, "instruction": "click icon", "img_size": [1000, 1000], "bbox": [480, 480, 520, 520]})
+        if i % 2 == 0:
+            exp_a[sid] = {"pred_x": 500, "pred_y": 500, "zoom_consistency": 0.95}
+            exp_b[sid] = {"pred_x": 502, "pred_y": 499, "zoom_consistency": 0.90}
+            exp_c[sid] = {"pred_x": 100, "pred_y": 100, "zoom_consistency": 0.30}
+        else:
+            exp_a[sid] = {"pred_x": 900, "pred_y": 900, "zoom_consistency": 0.30}
+            exp_b[sid] = {"pred_x": 500, "pred_y": 500, "zoom_consistency": 0.92}
+            exp_c[sid] = {"pred_x": 498, "pred_y": 501, "zoom_consistency": 0.90}
+    res = fit_eval_groupkfold_arbiter(
+        rows,
+        ["a", "b", "c"],
+        {"a": "f1", "b": "f1", "c": "f2"},
+        {"a": exp_a, "b": exp_b, "c": exp_c},
+        n_splits=3,
+        n_seeds=1,
+        epochs=60,
+    )
+    assert res.accuracy >= 0.90
+    esc = select_uncertain_for_escalation(res.selected_by_sample, budget=10)
+    assert len(esc) == 10

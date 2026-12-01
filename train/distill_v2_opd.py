@@ -186,6 +186,84 @@ def cross_tokenizer_digit_soft_kl(
     return torch.stack(losses).mean()
 
 
+def ordinal_geometric_digit_loss(
+    student_logits,
+    labels,
+    comp_tokens: list[str],
+    digit_token_ids: list[int],
+    *,
+    emd_weight: float = 0.50,
+    coord_weight: float = 0.50,
+):
+    """Differentiable 1D Wasserstein-1 (Earth Mover's) + Expected-Coordinate Smooth-L1 Loss.
+
+    Standard Cross-Entropy treats predicting digit `"4"` vs `"9"` when truth is `"5"` identically.
+    Here we project every coordinate digit position onto the 10-way `"0".."9"` simplex `p_s` and:
+      1. Penalize the exact 1D Wasserstein-1 distance between `CDF(p_s)` and the target digit `d*`:
+         `W_1(p_s, delta_{d*}) = sum_{j=0}^{8} |CDF(p_s)_j - 1[j >= d*]|` (convex, ordinal, 0 extra VRAM).
+      2. Reconstruct differentiable continuous coordinates `(x_hat, y_hat)` in `[0, 1000]` from the
+         digit expectations `E[d] = sum_d d * p_s(d)` and apply `SmoothL1((x_hat - x*) / 1000)`!
+    """
+    import torch
+    import torch.nn.functional as F
+
+    shift_s = student_logits[:, :-1, :].float()
+    shift_y = labels[:, 1:]
+    mask = shift_y != -100
+    s_sel = shift_s[mask]
+    if s_sel.shape[0] == 0 or len(digit_token_ids) != 10:
+        return shift_s.sum() * 0.0
+
+    n = min(len(comp_tokens), int(s_sel.shape[0]))
+    runs: list[list[tuple[int, int]]] = []
+    cur: list[tuple[int, int]] = []
+    for idx in range(n):
+        tok_s = comp_tokens[idx].strip()
+        if len(tok_s) == 1 and tok_s.isdigit():
+            cur.append((idx, int(tok_s)))
+        elif cur:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+
+    if len(runs) < 2:
+        return shift_s.sum() * 0.0
+
+    d_ids = torch.tensor(digit_token_ids, device=s_sel.device, dtype=torch.long)
+    d_vals = torch.arange(10, device=s_sel.device, dtype=torch.float32)
+
+    emd_terms = []
+    coord_terms = []
+    for run in runs[:2]:
+        L = len(run)
+        if L == 0 or L > 4:
+            continue
+        soft_val = shift_s.sum() * 0.0
+        true_val = 0.0
+        for r_i, (pos, target_d) in enumerate(run):
+            probs = F.softmax(s_sel[pos, d_ids], dim=-1)
+            cdf_s = torch.cumsum(probs, dim=-1)[:-1]  # j = 0..8
+            cdf_t = (torch.arange(9, device=s_sel.device) >= target_d).float()
+            # Higher place values (hundreds/tens) carry proportionally stronger ordinal weight
+            place_w = 1.0 + 0.5 * float(L - 1 - r_i)
+            emd_terms.append(place_w * torch.abs(cdf_s - cdf_t).sum() / 9.0)
+
+            exp_d = (probs * d_vals).sum()
+            place = 10.0 ** (L - 1 - r_i)
+            soft_val = soft_val + exp_d * place
+            true_val += float(target_d) * place
+
+        target_t = torch.tensor(true_val / 1000.0, device=s_sel.device, dtype=torch.float32)
+        coord_terms.append(F.smooth_l1_loss(soft_val / 1000.0, target_t, beta=0.02))
+
+    if not emd_terms:
+        return shift_s.sum() * 0.0
+    emd_loss = torch.stack(emd_terms).mean()
+    coord_loss = torch.stack(coord_terms).mean() if coord_terms else (shift_s.sum() * 0.0)
+    return emd_weight * emd_loss + coord_weight * coord_loss
+
+
 def hard_neighbor_unlikelihood_loss(
     student_logits,
     labels,
@@ -718,19 +796,24 @@ def train_opd_v2(
                 ul_loss = hard_neighbor_unlikelihood_loss(s_tail, y_tail, comp_tokens, bbox, (ow, oh))
                 loss = loss + 0.15 * ul_loss
 
-            # Cross-Tokenizer Multi-Teacher Exact Digit-Subspace Soft-KL (if row carries 10-way digit probs!)
-            row_digit_probs = row.get("teacher_digit_probs")
-            if row_digit_probs and not do_on_policy:
+            # Cross-Tokenizer Multi-Teacher Exact Digit-Subspace Soft-KL + Ordinal Wasserstein-1 / Soft-Coord Loss
+            if not do_on_policy:
                 if not hasattr(processor, "_cached_digit_ids"):
                     processor._cached_digit_ids = [
                         int(processor.tokenizer.encode(str(d), add_special_tokens=False)[-1])
                         for d in range(10)
                     ]
-                d_kl = cross_tokenizer_digit_soft_kl(
-                    s_tail, y_tail, comp_tokens, processor._cached_digit_ids, row_digit_probs,
-                    temperature=temperature,
+                row_digit_probs = row.get("teacher_digit_probs")
+                if row_digit_probs:
+                    d_kl = cross_tokenizer_digit_soft_kl(
+                        s_tail, y_tail, comp_tokens, processor._cached_digit_ids, row_digit_probs,
+                        temperature=temperature,
+                    )
+                    loss = loss + 0.35 * d_kl
+                geo_loss = ordinal_geometric_digit_loss(
+                    s_tail, y_tail, comp_tokens, processor._cached_digit_ids,
                 )
-                loss = loss + 0.35 * d_kl
+                loss = loss + 0.25 * geo_loss
 
             hid_v = 0.0
             if align_hidden and projector is not None and t_hit:
