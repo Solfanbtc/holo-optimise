@@ -299,3 +299,53 @@ def test_learned_meta_arbiter_groupkfold_synthetic():
     assert res.accuracy >= 0.90
     esc = select_uncertain_for_escalation(res.selected_by_sample, budget=10)
     assert len(esc) == 10
+
+
+def test_weight_surgery_rank1_ablation_preserves_orthogonal_directions():
+    import torch
+    from train.weight_surgery import apply_rank1_failure_ablation, compute_failure_direction
+
+    torch.manual_seed(0)
+    hit_h = torch.randn(32, 16)
+    hit_h[:, 0] -= 3.0
+    miss_h = torch.randn(32, 16)
+    miss_h[:, 0] += 3.0
+    v_fail, sep = compute_failure_direction(hit_h, miss_h)
+    assert sep > 4.0 and abs(float(v_fail.norm().item()) - 1.0) < 1e-5
+
+    W = torch.randn(16, 12)
+    W_new = apply_rank1_failure_ablation(W, v_fail, alpha=0.5)
+    # Component along v_fail is cut exactly in half; orthogonal vector is 100% preserved!
+    proj_before = torch.matmul(v_fail, W)
+    proj_after = torch.matmul(v_fail, W_new)
+    assert torch.allclose(proj_after, 0.5 * proj_before, atol=1e-5)
+    v_orth = torch.randn(16)
+    v_orth = v_orth - torch.dot(v_orth, v_fail) * v_fail
+    assert torch.allclose(torch.matmul(v_orth, W_new), torch.matmul(v_orth, W), atol=1e-5)
+
+
+def test_screen_manifold_prior_geometry_and_convergence():
+    import math
+    import torch
+    import torch.nn as nn
+    from train.distill_v2_opd import encode_2d_screen_manifold, screen_manifold_prior_loss
+
+    p_a = encode_2d_screen_manifold(0.10, 0.10)
+    p_near = encode_2d_screen_manifold(0.12, 0.11)
+    p_far = encode_2d_screen_manifold(0.85, 0.80)
+    d_near = math.dist(p_a, p_near)
+    d_far = math.dist(p_a, p_far)
+    assert len(p_a) == 10 and d_near < d_far * 0.25
+
+    torch.manual_seed(0)
+    probe = nn.Linear(32, 10)
+    h = torch.randn(32)
+    opt = torch.optim.AdamW(probe.parameters(), lr=5e-2)
+    l0 = float(screen_manifold_prior_loss(h, probe, [100, 100, 140, 140], (1000, 1000)).item())
+    for _ in range(30):
+        opt.zero_grad()
+        loss = screen_manifold_prior_loss(h, probe, [100, 100, 140, 140], (1000, 1000))
+        loss.backward()
+        opt.step()
+    l1 = float(screen_manifold_prior_loss(h, probe, [100, 100, 140, 140], (1000, 1000)).item())
+    assert l1 < l0 * 0.1
