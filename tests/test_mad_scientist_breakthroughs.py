@@ -349,3 +349,18 @@ def test_screen_manifold_prior_geometry_and_convergence():
         opt.step()
     l1 = float(screen_manifold_prior_loss(h, probe, [100, 100, 140, 140], (1000, 1000)).item())
     assert l1 < l0 * 0.1
+
+
+def test_holo_grounder_preview_sdk(tmp_path):
+    from PIL import Image
+    from holo_grounder import save_click_preview
+
+    src = tmp_path / "screen.png"
+    dst = tmp_path / "preview.png"
+    Image.new("RGB", (640, 360), (30, 30, 30)).save(src)
+    save_click_preview(src, 320.0, 180.0, dst)
+    assert dst.exists() and dst.stat().st_size > 0
+    with Image.open(dst) as im:
+        assert im.size == (640, 360)
+        # Crosshair drawn at center (320, 180)
+        assert im.getpixel((320, 180))[0] > 180

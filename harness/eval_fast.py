@@ -37,6 +37,7 @@ from strategies.ocr_contour_snap import (
     snap_to_local_icon_centroid,
     snap_to_ocr_text,
 )
+from strategies.deltanet_scan_reversal import roll_for_deltanet_recency
 from strategies.soft_digit_decoding import refine_digit_run_expected_value
 from strategies.toolbar_carving import CarvingMap, carve_for_toolbars
 from strategies.reground_arbiter import (
@@ -334,6 +335,7 @@ def run_fast_eval(
     abstention_lora: str | None = None,
     toolbar_carving: bool = False,
     soft_digit: bool = False,
+    deltanet_roll: bool = False,
 ) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -475,6 +477,7 @@ def run_fast_eval(
 
                     t2m, lp2m, in2m, out2m, ms2m = _batched_generate(model, processor, m2_crops, m2_instrs, device, soft_digit=soft_digit)
                     m3_crops, m3_meta, m3_instrs = [], [], []
+                    mode_results: dict[int, list[tuple[int, tuple[float, float], float, float, float, float]]] = {i: [] for i in mm_indices}
                     for k_m, (i, m_idx, m_xy, m_votes, box, cw, ch) in enumerate(m2_meta):
                         bx1, by1, _, _ = box
                         w, h = images[i].size
@@ -489,40 +492,47 @@ def run_fast_eval(
                             zc12 = compute_zoom_consistency(m_xy, (fx2, fy2), box)
                         else:
                             fx2, fy2, zc12 = m_xy[0], m_xy[1], 0.0
+                        # ScaleDiag (arXiv:2611.11414) anti-overzoom rule:
+                        # On standard <=2000px screens where 0.50x already hits >=0.32% target occupancy
+                        # and Pass 2 converged tightly (zc12 >= 0.78), skip destructive 0.25x over-zoom!
+                        if max(w, h) < 2200 and zc12 >= 0.78 and lp2m[k_m] >= -0.10:
+                            conf2 = math.exp(max(-8.0, min(0.0, lp2m[k_m])))
+                            mode_results[i].append((m_idx, (fx2, fy2), zc12, zc12, zc12, conf2))
+                            continue
                         up3, box3, cw3, ch3 = _make_upscaled_crop(images[i], fx2, fy2, 0.25, 2.5)
                         m3_crops.append(up3)
                         m3_meta.append((i, m_idx, (fx2, fy2), zc12, lp2m[k_m], box3, cw3, ch3))
                         m3_instrs.append(instrs[i])
 
                     # Pass 3 (0.25x @ 2.5x) with KV-Cached K=6 2D Spatial MBR (KDE Peak) Decoding!
-                    t3_greedy, lp3_g, in3_g, out3_g, ms3_g = _batched_generate(model, processor, m3_crops, m3_instrs, device, soft_digit=soft_digit)
-                    t3_samp, in3_s, out3_s, ms3_s = _batched_sample_k(
-                        model, processor, m3_crops, m3_instrs, device, k=6, temperature=0.60
-                    )
-                    mode_results: dict[int, list[tuple[int, tuple[float, float], float, float, float, float]]] = {i: [] for i in mm_indices}
-                    for k_m, (i, m_idx, p2_xy, zc12, lp2_v, box3, cw3, ch3) in enumerate(m3_meta):
-                        bx1, by1, _, _ = box3
-                        w, h = images[i].size
-                        tot_in[i] += in3_g[k_m] + in3_s[k_m]
-                        tot_out[i] += out3_g[k_m] + out3_s[k_m]
-                        tot_ms[i] += ms3_g + ms3_s
-                        passes[i] += 1
-                        local_pts: list[tuple[float, float]] = []
-                        for txt_cand in [t3_greedy[k_m]] + t3_samp[k_m]:
-                            lx, ly = models.parse_coordinates(txt_cand, cw3, ch3)
-                            if lx is not None and ly is not None and 0.04 * cw3 <= lx <= 0.96 * cw3 and 0.04 * ch3 <= ly <= 0.96 * ch3:
-                                local_pts.append((lx, ly))
-                        mbr_local = mbr_spatial_mode(local_pts, (cw3, ch3), sigma_frac=0.035)
-                        if mbr_local is not None:
-                            fx3 = max(0.0, min(float(w - 1), bx1 + mbr_local[0]))
-                            fy3 = max(0.0, min(float(h - 1), by1 + mbr_local[1]))
-                            zc23 = compute_zoom_consistency(p2_xy, (fx3, fy3), box3)
-                            zc_tot = aggregate_zoom_consistency(zc12, zc23)
-                            conf3 = math.exp(max(-8.0, min(0.0, lp3_g[k_m])))
-                            mode_results[i].append((m_idx, (fx3, fy3), zc_tot, zc12, zc23, conf3))
-                        else:
-                            conf2 = math.exp(max(-8.0, min(0.0, lp2_v)))
-                            mode_results[i].append((m_idx, p2_xy, zc12 * 0.5, zc12, 0.0, conf2))
+                    if m3_crops:
+                        t3_greedy, lp3_g, in3_g, out3_g, ms3_g = _batched_generate(model, processor, m3_crops, m3_instrs, device, soft_digit=soft_digit)
+                        t3_samp, in3_s, out3_s, ms3_s = _batched_sample_k(
+                            model, processor, m3_crops, m3_instrs, device, k=6, temperature=0.60
+                        )
+                        for k_m, (i, m_idx, p2_xy, zc12, lp2_v, box3, cw3, ch3) in enumerate(m3_meta):
+                            bx1, by1, _, _ = box3
+                            w, h = images[i].size
+                            tot_in[i] += in3_g[k_m] + in3_s[k_m]
+                            tot_out[i] += out3_g[k_m] + out3_s[k_m]
+                            tot_ms[i] += ms3_g + ms3_s
+                            passes[i] += 1
+                            local_pts: list[tuple[float, float]] = []
+                            for txt_cand in [t3_greedy[k_m]] + t3_samp[k_m]:
+                                lx, ly = models.parse_coordinates(txt_cand, cw3, ch3)
+                                if lx is not None and ly is not None and 0.04 * cw3 <= lx <= 0.96 * cw3 and 0.04 * ch3 <= ly <= 0.96 * ch3:
+                                    local_pts.append((lx, ly))
+                            mbr_local = mbr_spatial_mode(local_pts, (cw3, ch3), sigma_frac=0.035)
+                            if mbr_local is not None:
+                                fx3 = max(0.0, min(float(w - 1), bx1 + mbr_local[0]))
+                                fy3 = max(0.0, min(float(h - 1), by1 + mbr_local[1]))
+                                zc23 = compute_zoom_consistency(p2_xy, (fx3, fy3), box3)
+                                zc_tot = aggregate_zoom_consistency(zc12, zc23)
+                                conf3 = math.exp(max(-8.0, min(0.0, lp3_g[k_m])))
+                                mode_results[i].append((m_idx, (fx3, fy3), zc_tot, zc12, zc23, conf3))
+                            else:
+                                conf2 = math.exp(max(-8.0, min(0.0, lp2_v)))
+                                mode_results[i].append((m_idx, p2_xy, zc12 * 0.5, zc12, 0.0, conf2))
 
                     for i in mm_indices:
                         cands = mode_results[i]
@@ -918,6 +928,67 @@ def run_fast_eval(
                         zc_12_list[i] = max(zc_12_list[i] or 0.0, zc_q)
                         raws[i] = f"{raws[i]} | ABS_QUAD_HIT"
 
+            # GatedDeltaNet Top-Bar Recency Rescue: on uncertain screens (zc < 0.85), cyclically roll
+            # the top toolbar (y in [0, 22%]) to the bottom so Qwen3.5 scans it LAST (zero decay!),
+            # then verify any top-ribbon hypothesis with a native unrolled 0.40x zoom crop!
+            if deltanet_roll:
+                roll_idx = [
+                    i for i in range(len(batch_rows))
+                    if aggregate_zoom_consistency(zc_12_list[i], zc_23_list[i]) < 0.85
+                ]
+                if roll_idx:
+                    r_imgs, r_maps, r_instrs = [], [], []
+                    for i in roll_idx:
+                        rim, rmap = roll_for_deltanet_recency(images[i], shift_frac=0.78)
+                        r_imgs.append(rim)
+                        r_maps.append(rmap)
+                        r_instrs.append(instrs[i])
+                    tr_txt, tr_lp, tr_in, tr_out, tr_ms = _batched_generate(
+                        model, processor, r_imgs, r_instrs, device, soft_digit=soft_digit
+                    )
+                    rv_crops, rv_meta, rv_instrs = [], [], []
+                    for k_r, i in enumerate(roll_idx):
+                        w, h = images[i].size
+                        tot_in[i] += tr_in[k_r]
+                        tot_out[i] += tr_out[k_r]
+                        tot_ms[i] += tr_ms
+                        passes[i] += 1
+                        rx, ry = models.parse_coordinates(tr_txt[k_r], w, h)
+                        if rx is None or ry is None:
+                            continue
+                        ox, oy = r_maps[k_r].to_original(rx, ry)
+                        # Only verify genuinely distinct hypotheses (especially top-ribbon targets!)
+                        cur_x, cur_y = final_xy[i]
+                        if cur_x is not None and cur_y is not None and math.hypot(ox - cur_x, oy - cur_y) <= 0.025 * math.hypot(w, h):
+                            continue
+                        up_v, box_v, cw_v, ch_v = _make_upscaled_crop(images[i], ox, oy, 0.40, 2.2)
+                        rv_crops.append(up_v)
+                        rv_meta.append((i, (ox, oy), tr_lp[k_r], box_v, cw_v, ch_v))
+                        rv_instrs.append(instrs[i])
+                    if rv_crops:
+                        trv, lprv, inrv, outrv, msrv = _batched_generate(
+                            model, processor, rv_crops, rv_instrs, device, soft_digit=soft_digit
+                        )
+                        for k_v, (i, r_anchor, _, box_v, cw_v, ch_v) in enumerate(rv_meta):
+                            bx1, by1, _, _ = box_v
+                            w, h = images[i].size
+                            tot_in[i] += inrv[k_v]
+                            tot_out[i] += outrv[k_v]
+                            tot_ms[i] += msrv
+                            passes[i] += 1
+                            lx, ly = models.parse_coordinates(trv[k_v], cw_v, ch_v)
+                            if lx is not None and ly is not None and 0.04 * cw_v <= lx <= 0.96 * cw_v and 0.04 * ch_v <= ly <= 0.96 * ch_v:
+                                fx = max(0.0, min(float(w - 1), bx1 + lx))
+                                fy = max(0.0, min(float(h - 1), by1 + ly))
+                                zc_r = compute_zoom_consistency(r_anchor, (fx, fy), box_v)
+                                orig_zc = aggregate_zoom_consistency(zc_12_list[i], zc_23_list[i])
+                                if zc_r > orig_zc + 0.08 and lprv[k_v] >= final_lp[i] - 0.15:
+                                    final_xy[i] = (fx, fy)
+                                    final_lp[i] = lprv[k_v]
+                                    zc_12_list[i] = zc_r
+                                    zc_23_list[i] = zc_r
+                                    raws[i] = f"{raws[i]} | DELTANET_ROLL_HIT"
+
             # Breakthrough #3: Hybrid Micro-OCR lexical snap + local edge-energy icon centroid snap
             if ocr_snap:
                 for i, row in enumerate(batch_rows):
@@ -993,6 +1064,8 @@ def run_fast_eval(
         flags.append("carve")
     if soft_digit:
         flags.append("soft_digit")
+    if deltanet_roll:
+        flags.append("deltanet_roll")
     if ocr_snap:
         flags.append("ocr_snap")
     if abstention_lora:
@@ -1040,6 +1113,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--abstention-lora", default=None, help="Path to 40MB Breakthrough #2 Binary Abstention LoRA adapter")
     parser.add_argument("--toolbar-carving", action="store_true", help="Enable Entropy-Guided 4K Toolbar Carving on Pass 1 (1.5x-2.4x toolbar magnification at same ViT token budget)")
     parser.add_argument("--soft-digit", action="store_true", help="Enable zero-latency Adjacent-Mass-Gated Soft-Digit Expected-Value coordinate decoding")
+    parser.add_argument("--deltanet-roll", action="store_true", help="Enable GatedDeltaNet cyclic vertical roll rescue on uncertain top-toolbar screens")
     args = parser.parse_args(argv)
     run_fast_eval(
         model_id=args.model,
@@ -1056,6 +1130,7 @@ def main(argv: list[str] | None = None) -> int:
         abstention_lora=args.abstention_lora,
         toolbar_carving=args.toolbar_carving,
         soft_digit=args.soft_digit,
+        deltanet_roll=args.deltanet_roll,
     )
     return 0
 
