@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# A100 #2: HOLO-0.8B-V3-SUPER + DUAL-HEAD + FULL 6-BENCHMARK H COMPANY CARD
-#   Pass `strike2` as $1 to skip Strike 1 when A100 #1 runs the Dual 4K Finalizer!
-#   Pipeline:
-#     1. Fast VRAM guard (fails immediately if on 15GB T4 instead of A100-80GB!)
-#     2. Fuse 10,000+ ready Soft-Digit 10-way teacher labels + Zoom Crops (1.0/0.5/0.25x)
-#     3. Train 40 MB Binary Abstention LoRA (~12 min)
-#     4. Train Holo-0.8B-V3-Super (Soft-Digit KL + 2.5x Icon-Focal + Hard-Neighbor
-#        Unlikelihood + Quality-Aware W2S-OPD 0.80 + cOPD + TAID, ~45 min) + QK-Restore 0.75
-#     5. Train 15-min Frozen Dual-Head (`train/train_dual_head.py`, 0.53M params)
-#     6. Evaluate Full 6-Benchmark H Company Grounding UI Card WITH
-#        `--toolbar-carving --soft-digit --ocr-snap --abstention-lora`!
+# AUTO-ADAPTIVE GPU LAUNCHER (T4 14GB / L4 22GB / A100 80GB):
+#   HOLO-0.8B-V3-SUPER + ABSTENTION LORA + DUAL-HEAD + FULL 6-BENCHMARK CARD!
+#   - On A100/H100 (>=38 GB): live Holo4-27B W2S-OPD + cOPD + TAID + 4-Giant
+#     Soft-Digit KL + Wasserstein-1 + Soft-Coord + Icon-Focal 2.5x!
+#   - On T4/L4 (12-37 GB): `--teacher none` (~6 GB VRAM!) using our 10,000
+#     already-saved 4-Giant Soft-Digit 10-way probability vectors on Drive +
+#     Wasserstein-1 + Soft-Coord + Hard-Neighbor Unlikelihood + Icon-Focal 2.5x!
 # ==============================================================================
 set -euo pipefail
 
@@ -40,10 +36,13 @@ PY
 VRAM_GB=$(python3 -c "import torch; print(int(torch.cuda.get_device_properties(0).total_memory / (1024**3)))" 2>/dev/null || echo 0)
 GPU_NAME=$(python3 -c "import torch; print(torch.cuda.get_device_name(0))" 2>/dev/null || echo "unknown")
 echo "[STRIKE] MODE=${MODE} | GPU=${GPU_NAME} | VRAM=${VRAM_GB} GB"
-if [ "$VRAM_GB" -lt 38 ]; then
-  echo "[STRIKE] ERROR: GPU has only ${VRAM_GB} GB VRAM (${GPU_NAME}). Switch Colab Runtime to A100-80GB before running!"
+if [ "$VRAM_GB" -lt 12 ]; then
+  echo "[STRIKE] ERROR: No CUDA GPU >= 12 GB detected (${GPU_NAME}). Attach T4, L4, or A100!"
   exit 1
 fi
+
+EVAL_BS=4
+[ "$VRAM_GB" -lt 20 ] && EVAL_BS=2
 
 sync_eval() {
   local rid="$1"
@@ -53,8 +52,8 @@ sync_eval() {
   fi
 }
 
-# Optional Strike 1 if running solo (`bash run_nuclear_strikes_a100_2.sh all`)
-if [ "$MODE" = "all" ]; then
+# Optional Strike 1 if running solo on >=22GB GPU (`bash run_nuclear_strikes_a100_2.sh all`)
+if [ "$MODE" = "all" ] && [ "$VRAM_GB" -ge 22 ]; then
   if [ ! -f "${REPO}/data/splits/test/screenspot_pro.jsonl" ]; then
     python3 -m harness.data --prepare test
   fi
@@ -122,15 +121,26 @@ fi
 V3_OUT="${CKPT_ROOT}/holo4_08b_v3_super"
 V3_QK75="${CKPT_ROOT}/holo4_08b_v3_super_qk75"
 if [ ! -d "${V3_OUT}/merged_model" ]; then
-  echo "[STRIKE-2] Training Holo-0.8B-V3-Super (Soft-Digit KL + 2.5x Icon-Focal + Unlikelihood + Quality-Aware W2S-OPD + cOPD + TAID)..."
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
-  python3 -m train.distill_v2_opd \
-    --student "$BASE_CHAMP" \
-    --teacher Hcompany/Holo4-27B \
-    --train-jsonl "${FUSED_LOCAL}/super_distill.jsonl" \
-    --out-dir "$V3_OUT" \
-    --lora-r 64 --on-policy-prob 0.50 \
-    --kl-mode skew_rkl --w2s-proxy-beta 0.80 --copd --taid --epochs 1
+  if [ "$VRAM_GB" -ge 38 ]; then
+    echo "[STRIKE-2] A100/H100 Live-Teacher Mode: Holo-0.8B-V3-Super (Holo4-27B W2S-OPD + cOPD + TAID + 4-Giant Soft-Digit KL + Wasserstein-1 + Soft-Coord + Icon-Focal 2.5x)..."
+    python3 -m train.distill_v2_opd \
+      --student "$BASE_CHAMP" \
+      --teacher Hcompany/Holo4-27B \
+      --train-jsonl "${FUSED_LOCAL}/super_distill.jsonl" \
+      --out-dir "$V3_OUT" \
+      --lora-r 64 --on-policy-prob 0.50 \
+      --kl-mode skew_rkl --w2s-proxy-beta 0.80 --copd --taid --epochs 1
+  else
+    echo "[STRIKE-2] T4/L4 Offline Multi-Teacher Mode (~6 GB VRAM): Holo-0.8B-V3-Super (10K 4-Giant Soft-Digit KL + Wasserstein-1 + Soft-Coord + Hard-Neighbor Unlikelihood + Icon-Focal 2.5x)..."
+    python3 -m train.distill_v2_opd \
+      --student "$BASE_CHAMP" \
+      --teacher none \
+      --train-jsonl "${FUSED_LOCAL}/super_distill.jsonl" \
+      --out-dir "$V3_OUT" \
+      --lora-r 64 --on-policy-prob 0.25 \
+      --max-image-edge 1280 --epochs 1
+  fi
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
 fi
 
@@ -145,7 +155,7 @@ fi
 EVAL_M="$V3_QK75"
 [ ! -d "$EVAL_M" ] && EVAL_M="$BASE_CHAMP"
 
-# 15-min Frozen-Backbone Spatial Dual-Head (`GUIActorAttentionHead`, 0.53M params)
+# 15-min Frozen-Backbone Spatial Dual-Head (`GUIActorAttentionHead`, 0.53M params, ~4 GB VRAM -> runs on T4/L4/A100!)
 DH_OUT="${CKPT_ROOT}/holo4_08b_v3_super_dual_head"
 if [ ! -f "${DH_OUT}/dual_head.pt" ]; then
   echo "[STRIKE-2] Training 15-min Frozen-Backbone Spatial Dual-Head on ${EVAL_M}..."
@@ -153,7 +163,7 @@ if [ ! -f "${DH_OUT}/dual_head.pt" ]; then
     --model "$EVAL_M" \
     --train-jsonl "${FUSED_LOCAL}/super_distill.jsonl" \
     --out-dir "$DH_OUT" \
-    --epochs 2 --max-samples 6000
+    --epochs 2 --max-samples 6000 --max-edge 1280
 fi
 
 echo "[STRIKE-2] Preparing all 6 H Company Grounding UI Card benchmarks..."
@@ -161,7 +171,7 @@ if [ ! -f "${REPO}/data/splits/test/showdown.jsonl" ] || [ ! -s "${REPO}/data/sp
   python3 -m harness.data --prepare hcompany_card
 fi
 
-echo "[STRIKE-2] Evaluating ${EVAL_M} on Full 6-Benchmark H Company Grounding UI Card (+ToolbarCarving +SoftDigit +OCRSnap +Abstention)!"
+echo "[STRIKE-2] Evaluating ${EVAL_M} (bs=${EVAL_BS}) on Full 6-Benchmark H Company Grounding UI Card (+ToolbarCarving +SoftDigit +OCRSnap +Abstention)!"
 for SPLIT in screenspot_v2_full osworld_g showdown groundui_1k webclick screenspot_pro; do
   RID="hcard_${SPLIT}_v3_super_qk75_full"
   if [ ! -f "${DRIVE}/${RID}/report.json" ]; then
@@ -169,7 +179,7 @@ for SPLIT in screenspot_v2_full osworld_g showdown groundui_1k webclick screensp
       --model "$EVAL_M" \
       --split "$SPLIT" --allow-test \
       --mode zc_mbr_multimode \
-      --batch-size 4 \
+      --batch-size "$EVAL_BS" \
       --abstention-lora "$ABS_OUT" \
       --toolbar-carving \
       --soft-digit \

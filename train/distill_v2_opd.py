@@ -568,21 +568,33 @@ def train_opd_v2(
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
 
     processor = AutoProcessor.from_pretrained(student_id)
-    print(f"[opd_v2] Loading privileged teacher: {teacher_id} (4bit={teacher_4bit}) ...", flush=True)
-    if teacher_4bit and device == "cuda":
-        from transformers import BitsAndBytesConfig
-        qcfg = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-        )
-        teacher = AutoModelForImageTextToText.from_pretrained(teacher_id, quantization_config=qcfg, device_map="auto")
+    has_live_teacher = bool(teacher_id and teacher_id.strip().lower() not in {"none", "offline"})
+    teacher = None
+    if has_live_teacher:
+        print(f"[opd_v2] Loading privileged teacher: {teacher_id} (4bit={teacher_4bit}) ...", flush=True)
+        if teacher_4bit and device == "cuda":
+            from transformers import BitsAndBytesConfig
+            qcfg = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_compute_dtype=torch.bfloat16,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+            )
+            teacher = AutoModelForImageTextToText.from_pretrained(teacher_id, quantization_config=qcfg, device_map="auto")
+        else:
+            teacher = AutoModelForImageTextToText.from_pretrained(teacher_id, dtype=dtype, device_map="auto" if device == "cuda" else None)
+        teacher.eval()
+        for p in teacher.parameters():
+            p.requires_grad = False
     else:
-        teacher = AutoModelForImageTextToText.from_pretrained(teacher_id, dtype=dtype, device_map="auto" if device == "cuda" else None)
-    teacher.eval()
-    for p in teacher.parameters():
-        p.requires_grad = False
+        align_hidden = False
+        use_copd = False
+        w2s_proxy_beta = 0.0
+        print(
+            "[opd_v2] Offline Multi-Teacher Soft-Digit mode (`--teacher none`, ~6 GB VRAM): "
+            "GUI-SD 10:3:1 + 4-Giant Soft-Digit KL + Wasserstein-1/Soft-Coord + Icon-Focal 2.5x + Hard-Neighbor Unlikelihood!",
+            flush=True,
+        )
 
     print(f"[opd_v2] Loading student with full Qwen3.5 DeltaNet + Vision PatchMerger LoRA: {student_id} ...", flush=True)
     base_student = AutoModelForImageTextToText.from_pretrained(student_id, dtype=dtype, device_map="auto" if device == "cuda" else None)
@@ -632,12 +644,15 @@ def train_opd_v2(
             with Image.open(row["image_path"]) as im:
                 orig = im.convert("RGB")
             bbox = list(row["bbox"])
-            orig, bbox = augment.augment_sample(orig, bbox, rng)
+            # Preserve exact pixel alignment whenever verified teacher_click_xy or 10-way Soft-Digit probs are attached!
+            has_teacher_soft = bool(row.get("teacher_digit_probs") or row.get("teacher_click_xy"))
+            if not has_teacher_soft:
+                orig, bbox = augment.augment_sample(orig, bbox, rng)
             ow, oh = orig.size
             image = _downscale(orig, max_image_edge)
-            t_image = _downscale(add_visual_spotlight(orig, bbox), max_image_edge)
-            # Support verified Data-Space teacher click coordinates (e.g. GUI-Owl-1.5-32B) when present!
-            if row.get("teacher_click_xy") and not use_zoom_crop:
+            t_image = _downscale(add_visual_spotlight(orig, bbox), max_image_edge) if has_live_teacher else None
+            # Support verified Data-Space teacher click coordinates (e.g. 4-Giant Consensus) when present!
+            if row.get("teacher_click_xy"):
                 tcx, tcy = row["teacher_click_xy"]
                 nx = max(0, min(1000, int(round((float(tcx) / max(ow, 1)) * 1000.0))))
                 ny = max(0, min(1000, int(round((float(tcy) / max(oh, 1)) * 1000.0))))
@@ -658,22 +673,17 @@ def train_opd_v2(
                 ]
 
             s_prompt = _make_prompt(image)
-            t_prompt = _make_prompt(t_image)
+            t_prompt = _make_prompt(t_image) if has_live_teacher else None
 
             do_on_policy = (rng.random() < on_policy_prob)
+            t_batch = None
             if do_on_policy:
                 # TRUE ON-POLICY GKD / GUI-SD: student generates its OWN coordinates on clean image!
-                on_policy_count += 1
                 s_p_in = processor.apply_chat_template(
                     s_prompt, enable_thinking=False, tokenize=True,
                     add_generation_prompt=True, return_dict=True, return_tensors="pt",
                 )
-                t_p_in = processor.apply_chat_template(
-                    t_prompt, enable_thinking=False, tokenize=True,
-                    add_generation_prompt=True, return_dict=True, return_tensors="pt",
-                )
                 s_p_in = {k: v.to(device) if hasattr(v, "to") else v for k, v in s_p_in.items()}
-                t_p_in = {k: v.to(device) if hasattr(v, "to") else v for k, v in t_p_in.items()}
                 prompt_len = int(s_p_in["input_ids"].shape[-1])
 
                 student.eval()
@@ -690,22 +700,34 @@ def train_opd_v2(
                 if gen_ids.shape[1] <= prompt_len + 1:
                     do_on_policy = False
                 else:
-                    s_batch = _pad_mm_for_completion(s_p_in, gen_ids, prompt_len)
-                    # Teacher sees the spotlight image + the student's OWN generated tokens!
-                    t_prompt_len = int(t_p_in["input_ids"].shape[-1])
-                    t_full_ids = torch.cat([t_p_in["input_ids"], gen_ids[:, prompt_len:]], dim=1)
-                    t_batch = _pad_mm_for_completion(t_p_in, t_full_ids, t_prompt_len)
-                    labels = gen_ids.clone()
-                    labels[:, :prompt_len] = -100
                     comp_tokens = [processor.decode([int(tid)]) for tid in gen_ids[0, prompt_len:]]
-                    base_w = digit_position_weights(comp_tokens)
-                    qa_gate = quality_aware_prefix_gate(comp_tokens, bbox, (ow, oh))
-                    gated_w = [w * g for w, g in zip(base_w, qa_gate)]
-                    tok_weights = gated_w if sum(gated_w) > 1e-6 else base_w
+                    gen_text = "".join(comp_tokens).strip()
+                    gx, gy = parse_teacher_forced_coords(gen_text, ow, oh)
+                    # In offline mode (`teacher=None`), only use on-policy rollout for Hard-Neighbor Unlikelihood
+                    # when the student actually MISSED; if it already hit, run full off-policy Soft-Digit + Wasserstein!
+                    if not has_live_teacher and gx is not None and gy is not None and metrics.point_in_bbox(gx, gy, bbox):
+                        do_on_policy = False
+                    else:
+                        on_policy_count += 1
+                        s_batch = _pad_mm_for_completion(s_p_in, gen_ids, prompt_len)
+                        if has_live_teacher and t_prompt is not None:
+                            t_p_in = processor.apply_chat_template(
+                                t_prompt, enable_thinking=False, tokenize=True,
+                                add_generation_prompt=True, return_dict=True, return_tensors="pt",
+                            )
+                            t_p_in = {k: v.to(device) if hasattr(v, "to") else v for k, v in t_p_in.items()}
+                            t_prompt_len = int(t_p_in["input_ids"].shape[-1])
+                            t_full_ids = torch.cat([t_p_in["input_ids"], gen_ids[:, prompt_len:]], dim=1)
+                            t_batch = _pad_mm_for_completion(t_p_in, t_full_ids, t_prompt_len)
+                        labels = gen_ids.clone()
+                        labels[:, :prompt_len] = -100
+                        base_w = digit_position_weights(comp_tokens)
+                        qa_gate = quality_aware_prefix_gate(comp_tokens, bbox, (ow, oh))
+                        gated_w = [w * g for w, g in zip(base_w, qa_gate)]
+                        tok_weights = gated_w if sum(gated_w) > 1e-6 else base_w
 
             if not do_on_policy:
                 s_full = s_prompt + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
-                t_full = t_prompt + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
                 s_p_in = processor.apply_chat_template(
                     s_prompt, enable_thinking=False, tokenize=True,
                     add_generation_prompt=True, return_dict=True, return_tensors="pt",
@@ -714,29 +736,34 @@ def train_opd_v2(
                     s_full, enable_thinking=False, tokenize=True,
                     add_generation_prompt=False, return_dict=True, return_tensors="pt",
                 )
-                t_f_in = processor.apply_chat_template(
-                    t_full, enable_thinking=False, tokenize=True,
-                    add_generation_prompt=False, return_dict=True, return_tensors="pt",
-                )
                 prompt_len = int(s_p_in["input_ids"].shape[-1])
                 s_batch = {k: v.to(device) if hasattr(v, "to") else v for k, v in s_f_in.items()}
-                t_batch = {k: v.to(device) if hasattr(v, "to") else v for k, v in t_f_in.items()}
+                if has_live_teacher and t_prompt is not None:
+                    t_full = t_prompt + [{"role": "assistant", "content": [{"type": "text", "text": target_json}]}]
+                    t_f_in = processor.apply_chat_template(
+                        t_full, enable_thinking=False, tokenize=True,
+                        add_generation_prompt=False, return_dict=True, return_tensors="pt",
+                    )
+                    t_batch = {k: v.to(device) if hasattr(v, "to") else v for k, v in t_f_in.items()}
                 labels = s_batch["input_ids"].clone()
                 labels[:, :prompt_len] = -100
                 comp_tokens = [processor.decode([int(tid)]) for tid in s_batch["input_ids"][0, prompt_len:]]
                 tok_weights = digit_position_weights(comp_tokens)
 
-            with torch.inference_mode():
-                t_out = teacher(**t_batch, output_hidden_states=align_hidden)
-                t_logits = t_out.logits
-                t_pred_ids = t_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
-                t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
-                tx, ty = parse_teacher_forced_coords(t_text, ow, oh)
-                t_rew = metrics.click_reward(tx, ty, bbox, [ow, oh]) if (tx is not None and ty is not None) else 0.0
-                t_hit = metrics.point_in_bbox(tx, ty, bbox) or (t_rew >= 0.45)
-
-            teacher_seen += 1
-            teacher_hits += int(t_hit)
+            t_out = None
+            t_logits = None
+            t_hit = True
+            if has_live_teacher and teacher is not None and t_batch is not None:
+                with torch.inference_mode():
+                    t_out = teacher(**t_batch, output_hidden_states=align_hidden)
+                    t_logits = t_out.logits
+                    t_pred_ids = t_logits[0, prompt_len - 1 : -1].argmax(dim=-1)
+                    t_text = processor.decode(t_pred_ids, skip_special_tokens=True).strip()
+                    tx, ty = parse_teacher_forced_coords(t_text, ow, oh)
+                    t_rew = metrics.click_reward(tx, ty, bbox, [ow, oh]) if (tx is not None and ty is not None) else 0.0
+                    t_hit = metrics.point_in_bbox(tx, ty, bbox) or (t_rew >= 0.45)
+                teacher_seen += 1
+                teacher_hits += int(t_hit)
 
             student.train()
             s_out = student(**s_batch, output_hidden_states=align_hidden)
@@ -749,16 +776,17 @@ def train_opd_v2(
                 if use_taid
                 else 1.0
             )
-            if t_logits.shape[1] != s_logits.shape[1]:
+            if t_logits is not None and t_logits.shape[1] != s_logits.shape[1]:
                 t_tail = t_logits[:, -(comp_len + 1) :, :]
                 s_tail = s_logits[:, -(comp_len + 1) :, :]
                 y_tail = labels[:, -(comp_len + 1) :]
             else:
-                t_tail, s_tail, y_tail = t_logits, s_logits, labels
+                t_tail = t_logits if t_logits is not None else s_logits.detach()
+                s_tail, y_tail = s_logits, labels
 
             # Free frozen base student logits (`disable_adapter()`) shared by cOPD and W2S-OPD!
             w_tail = None
-            if (use_copd or w2s_proxy_beta > 0.0) and t_hit:
+            if has_live_teacher and (use_copd or w2s_proxy_beta > 0.0) and t_hit:
                 with torch.inference_mode():
                     with student.disable_adapter():
                         w_logits = student(**s_batch).logits
@@ -766,7 +794,7 @@ def train_opd_v2(
 
             # Tsinghua AIR / ByteDance Seed W2S-OPD (2026): anchor pure spatial contrast on student_base!
             t_target_tail = t_tail
-            if w2s_proxy_beta > 0.0 and t_hit and w_tail is not None:
+            if has_live_teacher and teacher is not None and w2s_proxy_beta > 0.0 and t_hit and w_tail is not None:
                 with torch.inference_mode():
                     t_clean_out = teacher(**s_batch)
                     t_clean_logits = t_clean_out.logits
@@ -779,22 +807,23 @@ def train_opd_v2(
 
             loss, ce_v, kl_v = weighted_opd_loss(
                 s_tail, t_target_tail, y_tail, tok_weights,
-                use_ce=not do_on_policy, alpha_kl=alpha_kl if t_hit else 0.0,
+                use_ce=not do_on_policy, alpha_kl=(alpha_kl if (has_live_teacher and t_hit) else 0.0),
                 temperature=temperature, kl_mode=kl_mode, taid_alpha=cur_taid,
             )
 
             # UC Merced cOPD (arXiv:2611.28359): dual-branch contrastive distillation using
             # the frozen base student (`disable_adapter()`) as a zero-VRAM weak reference!
-            if use_copd and t_hit and copd_weight > 0.0 and w_tail is not None:
+            if has_live_teacher and use_copd and t_hit and copd_weight > 0.0 and w_tail is not None:
                 c_loss = copd_dual_branch_loss(
                     s_tail, t_target_tail, w_tail, y_tail, token_weights=tok_weights,
                 )
                 loss = loss + copd_weight * c_loss
 
             # Hard-Neighbor Unlikelihood Repulsion on on-policy wrong clicks (zero extra forward pass!)
-            if do_on_policy and t_hit:
+            if do_on_policy and (t_hit or not has_live_teacher):
                 ul_loss = hard_neighbor_unlikelihood_loss(s_tail, y_tail, comp_tokens, bbox, (ow, oh))
-                loss = loss + 0.15 * ul_loss
+                ul_w = 0.15 if has_live_teacher else 0.35
+                loss = loss + ul_w * ul_loss
 
             # Cross-Tokenizer Multi-Teacher Exact Digit-Subspace Soft-KL + Ordinal Wasserstein-1 / Soft-Coord Loss
             if not do_on_policy:
@@ -809,14 +838,14 @@ def train_opd_v2(
                         s_tail, y_tail, comp_tokens, processor._cached_digit_ids, row_digit_probs,
                         temperature=temperature,
                     )
-                    loss = loss + 0.35 * d_kl
+                    loss = loss + (0.35 if has_live_teacher else 0.50) * d_kl
                 geo_loss = ordinal_geometric_digit_loss(
                     s_tail, y_tail, comp_tokens, processor._cached_digit_ids,
                 )
-                loss = loss + 0.25 * geo_loss
+                loss = loss + (0.25 if has_live_teacher else 0.35) * geo_loss
 
             hid_v = 0.0
-            if align_hidden and projector is not None and t_hit:
+            if has_live_teacher and align_hidden and projector is not None and t_out is not None and t_hit:
                 # Align last-layer hidden states across the coordinate response tokens.
                 s_h = s_out.hidden_states[-1][:, -(comp_len + 1) :, :]
                 t_h = t_out.hidden_states[-1][:, -(comp_len + 1) :, :]
