@@ -545,11 +545,8 @@ def run_single_teacher_labeler(
     else:
         load_kwargs["dtype"] = dtype
 
-    if family == "gui_owl":
-        from transformers import Qwen3VLForConditionalGeneration
-        model = Qwen3VLForConditionalGeneration.from_pretrained(repo, **load_kwargs)
-    else:
-        model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
+    # AutoModelForImageTextToText dispatches Qwen3VL, Qwen3VLMoe (UI-Venus-1.5-30B-A3B), and Qwen3_5 cleanly!
+    model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
     model.eval()
 
     digit_ids = [

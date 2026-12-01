@@ -170,8 +170,9 @@ def run_4k_joint_crop_finalizer(
     finalizer_key: str = "indeed_ui_32b",
     max_crop_edge: int = 3840,
     pad_frac: float = 0.14,
+    checkpoint_jsonl: Path | None = None,
 ) -> dict[str, tuple[float, float]]:
-    """Run native-4K Unmarked Joint-Crop Finalizer ONLY on the ~15-21% unresolved disagreements."""
+    """Run native-4K Unmarked Joint-Crop Finalizer ONLY on unresolved disagreements, with 25-row auto-resume."""
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -183,15 +184,41 @@ def run_4k_joint_crop_finalizer(
     if not hard_cases:
         return {}
 
+    # Load any already-completed rows from checkpoint_jsonl for instant resume
+    resolved: dict[str, tuple[float, float]] = {}
+    done_ids: set[str] = set()
+    if checkpoint_jsonl is not None and checkpoint_jsonl.exists() and checkpoint_jsonl.stat().st_size > 0:
+        for rec in data.load_jsonl(checkpoint_jsonl):
+            sid = str(rec["id"])
+            done_ids.add(sid)
+            if rec.get("fin_x") is not None and rec.get("fin_y") is not None:
+                resolved[sid] = (float(rec["fin_x"]), float(rec["fin_y"]))
+        print(
+            f"[HoloCascade Finalizer] Resumed {len(done_ids)}/{len(hard_cases)} rows from {checkpoint_jsonl.name}.",
+            flush=True,
+        )
+
+    pending = [item for item in hard_cases if str(item["row"]["id"]) not in done_ids]
+    if not pending:
+        return resolved
+
     meta = TEACHER_REGISTRY.get(finalizer_key, {"repo": finalizer_key, "family": "gui_owl"})
     repo = meta["repo"]
     family = meta["family"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        is_big = any(t in f"{finalizer_key} {repo}".lower() for t in ("27b", "30b", "32b", "35b"))
+        if is_big and vram_gb < 22.0:
+            raise RuntimeError(
+                f"GPU has only {vram_gb:.1f} GB VRAM (e.g. T4 15 GB), too small for {repo} even in 4-bit! "
+                "Switch Colab Runtime Type to A100-80GB (or L4 24GB) before running."
+            )
     use_4bit = _should_use_4bit(finalizer_key, repo, True, device)
 
     print(
         f"[HoloCascade Finalizer] Running 4K Unmarked Joint-Crop Finalizer ({repo}, 4bit={use_4bit}) "
-        f"on {len(hard_cases)} hard disagreements...",
+        f"on {len(pending)} pending / {len(hard_cases)} total hard disagreements...",
         flush=True,
     )
     processor = AutoProcessor.from_pretrained(repo)
@@ -210,21 +237,21 @@ def run_4k_joint_crop_finalizer(
     else:
         load_kwargs["dtype"] = torch.bfloat16 if device == "cuda" else torch.float32
 
-    if family == "gui_owl":
-        from transformers import Qwen3VLForConditionalGeneration
-        model = Qwen3VLForConditionalGeneration.from_pretrained(repo, **load_kwargs)
-    else:
-        model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
+    model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
     model.eval()
 
-    resolved: dict[str, tuple[float, float]] = {}
-    for idx, item in enumerate(hard_cases, 1):
+    ckpt_rows: list[dict[str, Any]] = []
+    if checkpoint_jsonl is not None and checkpoint_jsonl.exists() and checkpoint_jsonl.stat().st_size > 0:
+        ckpt_rows = data.load_jsonl(checkpoint_jsonl)
+
+    for idx, item in enumerate(pending, 1):
         row = item["row"]
         sid = str(row["id"])
         img_p = Path(row["image_path"])
         if not img_p.exists():
             img_p = data.REPO / img_p
         if not img_p.exists():
+            ckpt_rows.append({"id": sid, "fin_x": None, "fin_y": None})
             continue
         with Image.open(img_p) as im:
             raw_im = im.convert("RGB")
@@ -280,10 +307,20 @@ def run_4k_joint_crop_finalizer(
                 cx, cy = parse_universal_teacher_coords(gen_text, cw, ch)
 
         if cx is not None and cy is not None:
-            resolved[sid] = (float(bx1) + float(cx), float(by1) + float(cy))
+            fx, fy = float(bx1) + float(cx), float(by1) + float(cy)
+            resolved[sid] = (fx, fy)
+            ckpt_rows.append({"id": sid, "fin_x": fx, "fin_y": fy})
+        else:
+            ckpt_rows.append({"id": sid, "fin_x": None, "fin_y": None})
 
-        if idx % 25 == 0 or idx == len(hard_cases):
-            print(f"[HoloCascade Finalizer] {idx}/{len(hard_cases)} resolved ({len(resolved)} parsed)", flush=True)
+        if idx % 25 == 0 or idx == len(pending):
+            if checkpoint_jsonl is not None:
+                checkpoint_jsonl.parent.mkdir(parents=True, exist_ok=True)
+                data.write_jsonl(checkpoint_jsonl, ckpt_rows)
+            print(
+                f"[HoloCascade Finalizer] {len(ckpt_rows)}/{len(hard_cases)} processed ({len(resolved)} parsed)",
+                flush=True,
+            )
 
     return resolved
 
@@ -333,7 +370,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     fin_preds: dict[str, tuple[float, float]] = {}
     if args.finalizer.lower() != "none" and hard_cases:
-        fin_preds = run_4k_joint_crop_finalizer(hard_cases, finalizer_key=args.finalizer)
+        fin_preds = run_4k_joint_crop_finalizer(
+            hard_cases,
+            finalizer_key=args.finalizer,
+            checkpoint_jsonl=args.out_dir / "partial_finalizer.jsonl",
+        )
 
     # Apply finalizer overrides and compute final leaderboard-ready metrics
     n = len(rows)
