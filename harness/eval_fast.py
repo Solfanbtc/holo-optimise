@@ -37,6 +37,8 @@ from strategies.ocr_contour_snap import (
     snap_to_local_icon_centroid,
     snap_to_ocr_text,
 )
+from strategies.soft_digit_decoding import refine_digit_run_expected_value
+from strategies.toolbar_carving import CarvingMap, carve_for_toolbars
 from strategies.reground_arbiter import (
     cluster_candidates_weighted,
     make_reground_patch,
@@ -105,12 +107,74 @@ def _build_batch_inputs(
     return inputs, int(inputs["input_ids"].shape[1])
 
 
+def _get_digit_token_ids(tokenizer: Any) -> tuple[list[int], dict[int, int]] | None:
+    """Return ordered token IDs for single-digit ASCII tokens `"0".."9"` and inverse map."""
+    if tokenizer is None:
+        return None
+    ids: list[int] = []
+    for d in range(10):
+        enc = tokenizer.encode(str(d), add_special_tokens=False)
+        if len(enc) != 1:
+            return None
+        ids.append(int(enc[0]))
+    if len(set(ids)) != 10:
+        return None
+    return ids, {tid: d for d, tid in enumerate(ids)}
+
+
+def refine_text_with_soft_digits(
+    seq_ids: list[int],
+    step_digit_probs: list[list[float] | None],
+    digit_id_map: dict[int, int],
+    raw_text: str,
+    *,
+    min_adj_mass: float = 0.85,
+) -> str:
+    """Refine discrete JSON coordinates `{"x":482,"y":315}` via Adjacent-Mass-Gated Soft-Digit Expected Value.
+
+    Operates directly on the already-computed `gen.scores` (zero extra GPU compute) and strictly
+    guards against malformed parses or multimodal shifts (>15 units in [0, 1000]).
+    """
+    orig_x, orig_y = models.parse_coordinates(raw_text, 1000, 1000)
+    if orig_x is None or orig_y is None:
+        return raw_text
+
+    runs: list[list[list[float]]] = []
+    cur: list[list[float]] = []
+    for t_idx, tok_id in enumerate(seq_ids):
+        if tok_id in digit_id_map and t_idx < len(step_digit_probs) and step_digit_probs[t_idx] is not None:
+            cur.append(step_digit_probs[t_idx])  # type: ignore[arg-type]
+        elif cur:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+
+    if len(runs) < 2:
+        return raw_text
+    x_run, y_run = runs[0], runs[1]
+    if not (1 <= len(x_run) <= 4 and 1 <= len(y_run) <= 4):
+        return raw_text
+
+    nx, _ = refine_digit_run_expected_value(x_run, min_adj_mass=min_adj_mass)
+    ny, _ = refine_digit_run_expected_value(y_run, min_adj_mass=min_adj_mass)
+    # Guard against accidental multi-number JSON mismatches; adjacent-mass refinement shifts <= 10.0 units.
+    if abs(nx - orig_x) > 15.0 or abs(ny - orig_y) > 15.0:
+        return raw_text
+    # Avoid tripping `_to_pixels` [0, 1] float heuristic when both refined coords are <= 1.0.
+    if nx <= 1.0 and ny <= 1.0:
+        return f'{{"x": {int(round(nx))}, "y": {int(round(ny))}}}'
+    return f'{{"x": {nx:.2f}, "y": {ny:.2f}}}'
+
+
 def _batched_generate(
     model: Any,
     processor: Any,
     images: list[Image.Image],
     instructions: list[str],
     device: str,
+    *,
+    soft_digit: bool = False,
 ) -> tuple[list[str], list[float], list[int], list[int], float]:
     import torch
 
@@ -135,13 +199,21 @@ def _batched_generate(
     seqs = gen.sequences[:, prompt_len:]
     texts = [processor.decode(seqs[i], skip_special_tokens=True).strip() for i in range(len(images))]
 
-    # Mean logprob per sample for confidence gating.
+    # Mean logprob per sample for confidence gating (+ optional zero-latency Soft-Digit Decoding).
     lps: list[float] = []
     scores = getattr(gen, "scores", None)
     if scores:
         step_lps = [torch.log_softmax(s.float(), dim=-1) for s in scores]
+        digit_info = _get_digit_token_ids(getattr(processor, "tokenizer", None)) if soft_digit else None
+        digit_ids_t = (
+            torch.tensor(digit_info[0], device=scores[0].device, dtype=torch.long)
+            if digit_info is not None
+            else None
+        )
         for i in range(len(images)):
             vals = []
+            seq_i: list[int] = []
+            digit_probs_i: list[list[float] | None] = []
             for t_idx, lp_mat in enumerate(step_lps):
                 if t_idx >= seqs.shape[1]:
                     break
@@ -149,7 +221,16 @@ def _batched_generate(
                 if processor.tokenizer.pad_token_id is not None and tok_id == processor.tokenizer.pad_token_id:
                     break
                 vals.append(float(lp_mat[i, tok_id].item()))
+                if digit_info is not None and digit_ids_t is not None:
+                    seq_i.append(tok_id)
+                    if tok_id in digit_info[1]:
+                        d_probs = torch.softmax(scores[t_idx][i, digit_ids_t].float(), dim=-1).tolist()
+                        digit_probs_i.append(d_probs)
+                    else:
+                        digit_probs_i.append(None)
             lps.append(sum(vals) / len(vals) if vals else -0.5)
+            if digit_info is not None and seq_i:
+                texts[i] = refine_text_with_soft_digits(seq_i, digit_probs_i, digit_info[1], texts[i])
     else:
         lps = [-0.5] * len(images)
 
@@ -251,6 +332,8 @@ def run_fast_eval(
     gpu_hourly_usd: float = 0.45,
     ocr_snap: bool = False,
     abstention_lora: str | None = None,
+    toolbar_carving: bool = False,
+    soft_digit: bool = False,
 ) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -302,15 +385,42 @@ def run_fast_eval(
             images = list(pool.map(lambda r: _load_rgb(REPO / r["image_path"]), batch_rows))
             instrs = [r["instruction"] for r in batch_rows]
 
+            # Optional Entropy-Guided 4K Toolbar Carving on Pass 1 (magnifies dense toolbars 1.5x-2.4x at same ViT tokens!)
+            p1_images: list[Image.Image] = []
+            p1_cmaps: list[CarvingMap | None] = []
+            if toolbar_carving:
+                for im in images:
+                    if max(im.size) >= 1600:
+                        carved_im, cmap = carve_for_toolbars(im, target_max_edge=1280)
+                        p1_images.append(carved_im)
+                        p1_cmaps.append(cmap)
+                    else:
+                        p1_images.append(im)
+                        p1_cmaps.append(None)
+            else:
+                p1_images = images
+                p1_cmaps = [None] * len(images)
+
             # Pass 1 (resolution-bucketed batch -> near-zero left-padding for Qwen3.5 DeltaNet!)
-            t1, lp1, in1, out1, ms1 = _batched_generate(model, processor, images, instrs, device)
-            p1_xy = [models.parse_coordinates(txt, im.size[0], im.size[1]) for txt, im in zip(t1, images)]
+            t1, lp1, in1, out1, ms1 = _batched_generate(
+                model, processor, p1_images, instrs, device, soft_digit=soft_digit
+            )
+            p1_xy: list[tuple[float | None, float | None]] = []
+            for txt, p1_im, cmap in zip(t1, p1_images, p1_cmaps):
+                px, py = models.parse_coordinates(txt, p1_im.size[0], p1_im.size[1])
+                if cmap is not None and px is not None and py is not None:
+                    px, py = cmap.to_original(px, py)
+                p1_xy.append((px, py))
 
             # Zero-padding single-item rescue for any rare batched parse failure
             for i, (px, py) in enumerate(p1_xy):
                 if px is None or py is None:
-                    rt, rlp, rin, rout, rms = _batched_generate(model, processor, [images[i]], [instrs[i]], device)
-                    rx, ry = models.parse_coordinates(rt[0], images[i].size[0], images[i].size[1])
+                    rt, rlp, rin, rout, rms = _batched_generate(
+                        model, processor, [p1_images[i]], [instrs[i]], device, soft_digit=soft_digit
+                    )
+                    rx, ry = models.parse_coordinates(rt[0], p1_images[i].size[0], p1_images[i].size[1])
+                    if p1_cmaps[i] is not None and rx is not None and ry is not None:
+                        rx, ry = p1_cmaps[i].to_original(rx, ry)  # type: ignore[union-attr]
                     if rx is not None and ry is not None:
                         t1[i], lp1[i], in1[i], out1[i], p1_xy[i] = rt[0], rlp[0], rin[0], rout[0], (rx, ry)
 
@@ -363,7 +473,7 @@ def run_fast_eval(
                             m2_meta.append((i, m_idx, m_xy, m_votes, box, cw, ch))
                             m2_instrs.append(instrs[i])
 
-                    t2m, lp2m, in2m, out2m, ms2m = _batched_generate(model, processor, m2_crops, m2_instrs, device)
+                    t2m, lp2m, in2m, out2m, ms2m = _batched_generate(model, processor, m2_crops, m2_instrs, device, soft_digit=soft_digit)
                     m3_crops, m3_meta, m3_instrs = [], [], []
                     for k_m, (i, m_idx, m_xy, m_votes, box, cw, ch) in enumerate(m2_meta):
                         bx1, by1, _, _ = box
@@ -385,7 +495,7 @@ def run_fast_eval(
                         m3_instrs.append(instrs[i])
 
                     # Pass 3 (0.25x @ 2.5x) with KV-Cached K=6 2D Spatial MBR (KDE Peak) Decoding!
-                    t3_greedy, lp3_g, in3_g, out3_g, ms3_g = _batched_generate(model, processor, m3_crops, m3_instrs, device)
+                    t3_greedy, lp3_g, in3_g, out3_g, ms3_g = _batched_generate(model, processor, m3_crops, m3_instrs, device, soft_digit=soft_digit)
                     t3_samp, in3_s, out3_s, ms3_s = _batched_sample_k(
                         model, processor, m3_crops, m3_instrs, device, k=6, temperature=0.60
                     )
@@ -477,7 +587,7 @@ def run_fast_eval(
                 p3_indices: list[int] = []
                 rec_indices: list[int] = []
                 if p2_crops:
-                    t2, lp2, in2, out2, ms2 = _batched_generate(model, processor, p2_crops, p2_instrs, device)
+                    t2, lp2, in2, out2, ms2 = _batched_generate(model, processor, p2_crops, p2_instrs, device, soft_digit=soft_digit)
                     for k, i in enumerate(p2_indices):
                         cw, ch = p2_dims[k]
                         bx1, by1, _, _ = p2_boxes[k]
@@ -530,7 +640,7 @@ def run_fast_eval(
                         r_boxes.append(box_r)
                         r_dims.append((cw_r, ch_r))
                         r_instrs.append(instrs[i])
-                    tr, lpr, inr, outr, msr = _batched_generate(model, processor, r_crops, r_instrs, device)
+                    tr, lpr, inr, outr, msr = _batched_generate(model, processor, r_crops, r_instrs, device, soft_digit=soft_digit)
                     for k, i in enumerate(rec_indices):
                         cw, ch = r_dims[k]
                         bx1, by1, _, _ = r_boxes[k]
@@ -571,7 +681,7 @@ def run_fast_eval(
                         p3_specs.append((i, 3, up_t, box_t, cw_t, ch_t, instrs[i]))
 
                     t3, lp3, in3, out3, ms3 = _batched_generate(
-                        model, processor, [s[2] for s in p3_specs], [s[6] for s in p3_specs], device
+                        model, processor, [s[2] for s in p3_specs], [s[6] for s in p3_specs], device, soft_digit=soft_digit
                     )
                     for k, (i, stg, _, box, cw, ch, _) in enumerate(p3_specs):
                         bx1, by1, _, _ = box
@@ -614,7 +724,7 @@ def run_fast_eval(
                                 q_crops.append(up_q)
                                 q_meta.append((i, box_q, bw_q, bh_q))
                                 q_instrs.append(instrs[i])
-                        tq, lpq, inq, outq, msq = _batched_generate(model, processor, q_crops, q_instrs, device)
+                        tq, lpq, inq, outq, msq = _batched_generate(model, processor, q_crops, q_instrs, device, soft_digit=soft_digit)
                         # Group top-2 valid quadrant predictions per hard item for tight 0.25x ZC verification
                         per_item_q: dict[int, list[tuple[float, tuple[float, float]]]] = {i: [] for i in quad_targets}
                         for k, (i, box_q, bw_q, bh_q) in enumerate(q_meta):
@@ -644,7 +754,7 @@ def run_fast_eval(
                                 qv_meta.append((i, (fx, fy), lp_c, box_t, cw_t, ch_t))
                                 qv_instrs.append(instrs[i])
                         if qv_crops:
-                            tqv, lpqv, inqv, outqv, msqv = _batched_generate(model, processor, qv_crops, qv_instrs, device)
+                            tqv, lpqv, inqv, outqv, msqv = _batched_generate(model, processor, qv_crops, qv_instrs, device, soft_digit=soft_digit)
                             verified_by_item: dict[int, list[tuple[tuple[float, float], float, float]]] = {i: [] for i in quad_targets}
                             for k, (i, prev_xy, _, box_t, cw_t, ch_t) in enumerate(qv_meta):
                                 bx1, by1, _, _ = box_t
@@ -700,7 +810,7 @@ def run_fast_eval(
                             rg_meta.append((i, box, erx, ery, w_tot))
                         rg_spans.append((i, s0, len(rg_patches)))
                     if rg_patches:
-                        t_rg, lp_rg, in_rg, out_rg, ms_rg = _batched_generate(model, processor, rg_patches, rg_instrs, device)
+                        t_rg, lp_rg, in_rg, out_rg, ms_rg = _batched_generate(model, processor, rg_patches, rg_instrs, device, soft_digit=soft_digit)
                         for i, s0, s1 in rg_spans:
                             best_sc = -1e18
                             best_xy = final_xy[i]
@@ -878,10 +988,20 @@ def run_fast_eval(
 
     data.write_jsonl(out_dir / "predictions.jsonl", predictions)
     summary = metrics.compute_report(predictions, gpu_hourly_usd=gpu_hourly_usd)
+    flags = []
+    if toolbar_carving:
+        flags.append("carve")
+    if soft_digit:
+        flags.append("soft_digit")
+    if ocr_snap:
+        flags.append("ocr_snap")
+    if abstention_lora:
+        flags.append("abstention")
+    flag_suffix = ("+" + "+".join(flags)) if flags else ""
     report = {
         "run_id": run_id,
         "model_id": model_id,
-        "strategy": f"eval_fast:{mode}(bs={batch_size})",
+        "strategy": f"eval_fast:{mode}(bs={batch_size}{flag_suffix})",
         "split": split,
         "limit": limit,
         **summary,
@@ -918,6 +1038,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--ocr-snap", action="store_true", help="Enable Breakthrough #3 hybrid Micro-OCR & local edge-contour snap")
     parser.add_argument("--abstention-lora", default=None, help="Path to 40MB Breakthrough #2 Binary Abstention LoRA adapter")
+    parser.add_argument("--toolbar-carving", action="store_true", help="Enable Entropy-Guided 4K Toolbar Carving on Pass 1 (1.5x-2.4x toolbar magnification at same ViT token budget)")
+    parser.add_argument("--soft-digit", action="store_true", help="Enable zero-latency Adjacent-Mass-Gated Soft-Digit Expected-Value coordinate decoding")
     args = parser.parse_args(argv)
     run_fast_eval(
         model_id=args.model,
@@ -932,6 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
         run_id=args.run_id,
         ocr_snap=args.ocr_snap,
         abstention_lora=args.abstention_lora,
+        toolbar_carving=args.toolbar_carving,
+        soft_digit=args.soft_digit,
     )
     return 0
 

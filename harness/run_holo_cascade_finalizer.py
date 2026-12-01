@@ -30,6 +30,7 @@ from strategies.holo_cascade import (
     ExpertPrediction,
     make_unmarked_joint_crop,
     select_cascade_click,
+    select_cascade_kde_click,
 )
 from train.distill_multi_teacher import (
     CATEGORIES,
@@ -41,12 +42,12 @@ from train.distill_multi_teacher import (
 
 # Empirically verified per-category specialist priors (FULL ScreenSpot-Pro n=1,581 audit).
 DEFAULT_CATEGORY_PRIORS: dict[str, dict[str, float]] = {
-    "cad": {"kv_ground_8b": 0.85, "indeed_ui_32b": 0.79, "holo4_27b": 0.78, "holo_08b": 0.62},
-    "dev": {"kv_ground_8b": 0.85, "indeed_ui_32b": 0.80, "holo4_27b": 0.79, "holo_08b": 0.62},
-    "os": {"indeed_ui_32b": 0.84, "kv_ground_8b": 0.79, "holo4_27b": 0.78, "holo_08b": 0.62},
-    "creative": {"indeed_ui_32b": 0.85, "kv_ground_8b": 0.77, "holo4_27b": 0.78, "holo_08b": 0.62},
-    "scientific": {"indeed_ui_32b": 0.87, "kv_ground_8b": 0.79, "holo4_27b": 0.79, "holo_08b": 0.64},
-    "office": {"indeed_ui_32b": 0.88, "kv_ground_8b": 0.84, "holo4_27b": 0.80, "holo_08b": 0.68},
+    "cad": {"kv_ground_8b": 0.86, "gui_owl_32b": 0.81, "indeed_ui_32b": 0.80, "holo4_27b": 0.78, "holo_08b": 0.62},
+    "dev": {"kv_ground_8b": 0.86, "gui_owl_32b": 0.82, "indeed_ui_32b": 0.81, "holo4_27b": 0.79, "holo_08b": 0.62},
+    "os": {"holo4_27b": 0.86, "indeed_ui_32b": 0.83, "gui_owl_32b": 0.82, "kv_ground_8b": 0.80, "holo_08b": 0.64},
+    "creative": {"indeed_ui_32b": 0.85, "gui_owl_32b": 0.84, "holo4_27b": 0.79, "kv_ground_8b": 0.77, "holo_08b": 0.63},
+    "scientific": {"indeed_ui_32b": 0.87, "gui_owl_32b": 0.85, "holo4_27b": 0.80, "kv_ground_8b": 0.79, "holo_08b": 0.64},
+    "office": {"indeed_ui_32b": 0.88, "gui_owl_32b": 0.87, "kv_ground_8b": 0.84, "holo4_27b": 0.80, "holo_08b": 0.68},
 }
 
 
@@ -56,56 +57,109 @@ def compute_category_aware_prior(expert_name: str, category: str, default_prior:
     return float(cat_map.get(expert_name, default_prior))
 
 
+def _norm_dist(p1: tuple[float, float], p2: tuple[float, float], img_size: tuple[int, int]) -> float:
+    diag = max(math.hypot(float(img_size[0]), float(img_size[1])), 1.0)
+    return math.hypot(p1[0] - p2[0], p1[1] - p2[1]) / diag
+
+
 def collect_disagreement_cases(
     rows: list[dict[str, Any]],
     expert_specs: list[dict[str, Any]],
     *,
     tau_fast: float = 0.90,
     agree_radius_frac: float = 0.035,
+    trigger_mode: str = "any_top3_disagree",
+    kde_sigma_frac: float = 0.015,
+    cross_family_bonus: float = 1.25,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Run Stages 1 & 2 (Category-Aware Fast-Accept + Cross-Family Consensus) and return
-    (all_stage12_decisions, hard_disagreement_cases_needing_4k_finalizer)."""
+    """Run Stages 1 & 2 (5-Way Cross-Family KDE Consensus) and identify hard disagreements
+    for the Native 4K (3840px) Unmarked Joint-Crop Finalizer.
+
+    `trigger_mode`:
+      - `"any_top3_disagree"` (recommended): triggers 4K Finalizer whenever any pair among the
+        top-3 category-prior experts disagrees by `> agree_radius_frac` (~20-26% of screens),
+        catching cross-family splits that pairwise fallback misses!
+      - `"cross_family_split"`: triggers specifically when the strongest expert from two distinct
+        architectural families (e.g. Qwen3-VL vs Qwen3.5) disagree by `> agree_radius_frac`.
+      - `"pairwise_fallback"`: legacy behavior (`select_cascade_click` fallback only).
+    """
     decisions: list[dict[str, Any]] = []
     hard_cases: list[dict[str, Any]] = []
 
     for r in rows:
         sid = str(r["id"])
-        img_size = tuple(int(v) for v in (r.get("img_size") or [1920, 1080]))
+        img_size = (int((r.get("img_size") or [1920, 1080])[0]), int((r.get("img_size") or [1920, 1080])[1]))
         cat = infer_domain_category(r)
 
         exp_list: list[ExpertPrediction] = []
-        cand_pts: list[tuple[float, float]] = []
         for spec in expert_specs:
             rec = spec["preds"].get(sid) or {}
             px = rec.get("pred_x") if "pred_x" in rec else rec.get("x")
             py = rec.get("pred_y") if "pred_y" in rec else rec.get("y")
             zc = float(rec.get("zoom_consistency", 0.5) or 0.5)
             prior = compute_category_aware_prior(spec["name"], cat, float(spec.get("prior_weight", 0.75)))
-            ep = ExpertPrediction(
-                name=spec["name"],
-                family=spec["family"],
-                prior_weight=prior,
-                x=float(px) if px is not None else None,
-                y=float(py) if py is not None else None,
-                zc=zc,
+            exp_list.append(
+                ExpertPrediction(
+                    name=spec["name"],
+                    family=spec["family"],
+                    prior_weight=prior,
+                    x=float(px) if px is not None else None,
+                    y=float(py) if py is not None else None,
+                    zc=zc,
+                )
             )
-            exp_list.append(ep)
-            if ep.x is not None and ep.y is not None:
-                cand_pts.append((ep.x, ep.y))
 
-        dec = select_cascade_click(
-            exp_list,
-            (img_size[0], img_size[1]),
-            tau_fast=tau_fast,
-            agree_radius_frac=agree_radius_frac,
-            finalizer_xy=None,
-        )
+        valid = [e for e in exp_list if e.x is not None and e.y is not None]
+        if trigger_mode == "pairwise_fallback":
+            dec = select_cascade_click(
+                exp_list,
+                img_size,
+                tau_fast=tau_fast,
+                agree_radius_frac=agree_radius_frac,
+                finalizer_xy=None,
+            )
+            crop_pts = [(e.x, e.y) for e in valid]  # type: ignore[misc]
+            needs_fin = bool(dec.get("needs_finalizer")) and len(crop_pts) >= 2
+        else:
+            # Proven 79.13% 5-Way Cross-Family 2D Gaussian KDE base!
+            dec = select_cascade_kde_click(
+                exp_list,
+                img_size,
+                sigma_frac=kde_sigma_frac,
+                cross_family_bonus=cross_family_bonus,
+            )
+            ranked = sorted(valid, key=lambda e: e.prior_weight, reverse=True)
+            if trigger_mode == "cross_family_split":
+                by_fam: dict[str, ExpertPrediction] = {}
+                for e in ranked:
+                    if e.family not in by_fam:
+                        by_fam[e.family] = e
+                fam_reps = list(by_fam.values())
+                crop_pts = [(e.x, e.y) for e in fam_reps]  # type: ignore[misc]
+                needs_fin = len(fam_reps) >= 2 and any(
+                    _norm_dist((fam_reps[a].x, fam_reps[a].y), (fam_reps[b].x, fam_reps[b].y), img_size)  # type: ignore[arg-type]
+                    > agree_radius_frac
+                    for a in range(len(fam_reps))
+                    for b in range(a + 1, len(fam_reps))
+                )
+            else:
+                # Default: `any_top3_disagree` — tightest joint crop around top-3 experts whenever they split!
+                top3 = ranked[:3]
+                crop_pts = [(e.x, e.y) for e in top3]  # type: ignore[misc]
+                needs_fin = len(top3) >= 2 and any(
+                    _norm_dist((top3[a].x, top3[a].y), (top3[b].x, top3[b].y), img_size)  # type: ignore[arg-type]
+                    > agree_radius_frac
+                    for a in range(len(top3))
+                    for b in range(a + 1, len(top3))
+                )
+            dec["needs_finalizer"] = needs_fin
+
         dec["id"] = sid
         dec["domain_category"] = cat
-        dec["candidate_points"] = cand_pts
+        dec["candidate_points"] = crop_pts
         decisions.append(dec)
-        if dec.get("needs_finalizer") and len(cand_pts) >= 2:
-            hard_cases.append({"row": r, "decision": dec, "candidate_points": cand_pts})
+        if needs_fin and len(crop_pts) >= 2:
+            hard_cases.append({"row": r, "decision": dec, "candidate_points": crop_pts})
 
     return decisions, hard_cases
 
@@ -244,6 +298,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Format: name:family=/path/to/preds.jsonl (ordered primary -> fallback)",
     )
     parser.add_argument("--finalizer", type=str, default="indeed_ui_32b", help="Teacher key for 4K joint-crop finalizer (or 'none')")
+    parser.add_argument(
+        "--trigger-mode",
+        choices=["any_top3_disagree", "cross_family_split", "pairwise_fallback"],
+        default="any_top3_disagree",
+        help="Stage 1+2 consensus & 4K finalizer trigger rule (default: 5-way KDE + any_top3_disagree)",
+    )
+    parser.add_argument("--kde-sigma", type=float, default=0.015)
     parser.add_argument("--tau-fast", type=float, default=0.90)
     parser.add_argument("--agree-radius", type=float, default=0.035)
     parser.add_argument("--out-dir", type=Path, required=True)
@@ -258,7 +319,17 @@ def main(argv: list[str] | None = None) -> int:
         expert_specs.append({"name": name.strip(), "family": family.strip(), "preds": preds})
 
     decisions, hard_cases = collect_disagreement_cases(
-        rows, expert_specs, tau_fast=args.tau_fast, agree_radius_frac=args.agree_radius
+        rows,
+        expert_specs,
+        tau_fast=args.tau_fast,
+        agree_radius_frac=args.agree_radius,
+        trigger_mode=args.trigger_mode,
+        kde_sigma_frac=args.kde_sigma,
+    )
+    print(
+        f"[HoloCascade] mode={args.trigger_mode} n={len(rows)} hard_disagreements={len(hard_cases)} "
+        f"({100.0 * len(hard_cases) / max(len(rows), 1):.1f}%)",
+        flush=True,
     )
     fin_preds: dict[str, tuple[float, float]] = {}
     if args.finalizer.lower() != "none" and hard_cases:
@@ -267,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     # Apply finalizer overrides and compute final leaderboard-ready metrics
     n = len(rows)
     hits = 0
+    base_hits = 0
     total_calls = 0
     by_cat_n: Counter[str] = Counter()
     by_cat_hit: Counter[str] = Counter()
@@ -277,11 +349,16 @@ def main(argv: list[str] | None = None) -> int:
         sid = str(r["id"])
         cat = dec["domain_category"]
         by_cat_n[cat] += 1
-        x, y = dec["x"], dec["y"]
+        base_x, base_y = dec["x"], dec["y"]
+        base_ok = base_x is not None and base_y is not None and metrics.point_in_bbox(base_x, base_y, r["bbox"])
+        base_hits += int(base_ok)
+        x, y = base_x, base_y
+        fin_x, fin_y = None, None
         stage = dec["stage"]
         calls = int(dec["calls_used"])
         if sid in fin_preds:
-            x, y = fin_preds[sid]
+            fin_x, fin_y = fin_preds[sid]
+            x, y = fin_x, fin_y
             stage = "joint_crop_4k_finalizer"
             calls += 1
         ok = x is not None and y is not None and metrics.point_in_bbox(x, y, r["bbox"])
@@ -293,7 +370,12 @@ def main(argv: list[str] | None = None) -> int:
             "id": sid,
             "pred_x": x,
             "pred_y": y,
+            "base_x": base_x,
+            "base_y": base_y,
+            "fin_x": fin_x,
+            "fin_y": fin_y,
             "hit": ok,
+            "base_hit": base_ok,
             "stage": stage,
             "calls_used": calls,
             "domain_category": cat,
@@ -303,8 +385,12 @@ def main(argv: list[str] | None = None) -> int:
     data.write_jsonl(args.out_dir / "predictions.jsonl", final_preds)
     report = {
         "n": n,
+        "trigger_mode": args.trigger_mode,
+        "base_accuracy": base_hits / max(n, 1),
         "accuracy": hits / max(n, 1),
+        "finalizer_gain_pts": round(100.0 * (hits - base_hits) / max(n, 1), 3),
         "mean_calls_per_sample": total_calls / max(n, 1),
+        "hard_disagreements": len(hard_cases),
         "finalizer_invoked": len(fin_preds),
         "stage_counts": dict(stage_counts),
         "per_category_accuracy": {

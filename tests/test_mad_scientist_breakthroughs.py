@@ -118,3 +118,108 @@ def test_dual_head_self_agreement_fast_accept_and_targeted_zoom() -> None:
     assert d_dis.action == "targeted_dual_zoom"
     assert d_dis.agreement == 0.0
     assert len(d_dis.candidate_peaks) >= 2
+
+
+def test_eval_fast_soft_digit_refinement_and_guards():
+    from harness import models
+    from harness.eval_fast import refine_text_with_soft_digits
+
+    digit_map = {100 + d: d for d in range(10)}
+    # Simulated tokens for `{"x": 482, "y": 315}` where x tens has adjacent mass p(8)=0.55, p(9)=0.45
+    seq_ids = [1, 104, 108, 102, 2, 103, 101, 105, 3]
+    p_sharp = lambda d: [1.0 if i == d else 0.0 for i in range(10)]
+    p_adj = [0.0] * 10
+    p_adj[8] = 0.55
+    p_adj[9] = 0.45
+    step_probs = [None, p_sharp(4), p_adj, p_sharp(2), None, p_sharp(3), p_sharp(1), p_sharp(5), None]
+
+    out = refine_text_with_soft_digits(seq_ids, step_probs, digit_map, '{"x": 482, "y": 315}')
+    px, py = models.parse_coordinates(out, 1000, 1000)
+    assert px is not None and py is not None
+    # Expected x = 400 + 8.45*10 + 2 = 486.50, y = 315.0
+    assert abs(px - 486.5) < 0.2
+    assert abs(py - 315.0) < 0.2
+
+    # Bimodal distribution (p(1)=0.55, p(8)=0.45) must NOT average into empty space!
+    p_bimodal = [0.0] * 10
+    p_bimodal[1] = 0.55
+    p_bimodal[8] = 0.45
+    step_bimodal = [None, p_sharp(4), p_bimodal, p_sharp(2), None, p_sharp(3), p_sharp(1), p_sharp(5), None]
+    out_bi = refine_text_with_soft_digits(seq_ids, step_bimodal, digit_map, '{"x": 412, "y": 315}')
+    px_b, _ = models.parse_coordinates(out_bi, 1000, 1000)
+    assert px_b is not None and abs(px_b - 412.0) < 0.1
+
+    # Near-origin guard: (0, 0) must stay integer so `_to_pixels` never misreads [0, 1] floats
+    seq_zero = [1, 100, 2, 100, 3]
+    step_zero = [None, [0.55, 0.45] + [0.0] * 8, None, [0.55, 0.45] + [0.0] * 8, None]
+    out_z = refine_text_with_soft_digits(seq_zero, step_zero, digit_map, '{"x": 0, "y": 0}')
+    zx, zy = models.parse_coordinates(out_z, 1000, 1000)
+    assert zx is not None and zy is not None and zx <= 1.5 and zy <= 1.5
+
+
+def test_holo_cascade_finalizer_5way_kde_and_any_top3_trigger():
+    from harness.run_holo_cascade_finalizer import DEFAULT_CATEGORY_PRIORS, collect_disagreement_cases
+
+    assert "gui_owl_32b" in DEFAULT_CATEGORY_PRIORS["cad"]
+    assert DEFAULT_CATEGORY_PRIORS["os"]["holo4_27b"] > DEFAULT_CATEGORY_PRIORS["os"]["indeed_ui_32b"]
+    assert DEFAULT_CATEGORY_PRIORS["cad"]["kv_ground_8b"] > DEFAULT_CATEGORY_PRIORS["cad"]["indeed_ui_32b"]
+
+    rows = [
+        {"id": "split_case", "application": "autocad", "img_size": [1920, 1080], "bbox": [100, 100, 140, 140]},
+        {"id": "agree_case", "application": "word", "img_size": [1920, 1080], "bbox": [500, 500, 540, 540]},
+    ]
+    # On `split_case`, Qwen3-VL experts (indeed + gui_owl) agree on a wrong cluster (900, 900),
+    # while CAD champion kv_ground_8b predicts (120, 120). Pairwise fallback misses this; `any_top3_disagree` catches it!
+    expert_specs = [
+        {"name": "indeed_ui_32b", "family": "qwen3_vl", "preds": {"split_case": {"pred_x": 900, "pred_y": 900, "zoom_consistency": 0.7}, "agree_case": {"pred_x": 520, "pred_y": 520, "zoom_consistency": 0.9}}},
+        {"name": "gui_owl_32b", "family": "qwen3_vl", "preds": {"split_case": {"pred_x": 905, "pred_y": 902, "zoom_consistency": 0.7}, "agree_case": {"pred_x": 522, "pred_y": 519, "zoom_consistency": 0.9}}},
+        {"name": "kv_ground_8b", "family": "qwen3_vl", "preds": {"split_case": {"pred_x": 120, "pred_y": 120, "zoom_consistency": 0.8}, "agree_case": {"pred_x": 518, "pred_y": 521, "zoom_consistency": 0.9}}},
+        {"name": "holo4_27b", "family": "qwen35", "preds": {"split_case": {"pred_x": 125, "pred_y": 118, "zoom_consistency": 0.8}, "agree_case": {"pred_x": 521, "pred_y": 522, "zoom_consistency": 0.9}}},
+    ]
+
+    decs_top3, hard_top3 = collect_disagreement_cases(rows, expert_specs, trigger_mode="any_top3_disagree")
+    assert decs_top3[0]["stage"] == "cross_family_kde"
+    assert [h["row"]["id"] for h in hard_top3] == ["split_case"]
+
+    _, hard_legacy = collect_disagreement_cases(rows, expert_specs, trigger_mode="pairwise_fallback")
+    assert len(hard_legacy) == 0  # Legacy pairwise fallback missed the correlated split!
+
+    # In CAD, top qwen3_vl (kv_ground_8b @ 120,120) and qwen35 (holo4_27b @ 125,118) agree,
+    # whereas when qwen35 diverges from top qwen3_vl, `cross_family_split` triggers immediately.
+    expert_specs_cf = [
+        {"name": "indeed_ui_32b", "family": "qwen3_vl", "preds": {"split_case": {"pred_x": 900, "pred_y": 900, "zoom_consistency": 0.7}}},
+        {"name": "holo4_27b", "family": "qwen35", "preds": {"split_case": {"pred_x": 125, "pred_y": 118, "zoom_consistency": 0.8}}},
+    ]
+    _, hard_cf = collect_disagreement_cases([rows[0]], expert_specs_cf, trigger_mode="cross_family_split")
+    assert [h["row"]["id"] for h in hard_cf] == ["split_case"]
+
+
+def test_train_dual_head_helpers_and_gradient_step():
+    import torch
+    from train.gui_actor_v2p import GUIActorAttentionHead, v2p_grounding_loss
+    from train.train_dual_head import extract_bbox_norm, resolve_merged_grid
+
+    # Pixel bbox, normalized bbox, and point click fallbacks
+    b1 = extract_bbox_norm({"bbox": [192, 108, 384, 216]}, 1920, 1080)
+    assert b1 is not None and abs(b1[0] - 0.1) < 1e-6 and abs(b1[3] - 0.2) < 1e-6
+    b2 = extract_bbox_norm({"x": 500, "y": 250}, 1920, 1080)
+    assert b2 is not None and b2[0] < 0.5 < b2[2] and b2[1] < 0.25 < b2[3]
+
+    # Merged grid from Qwen3.5 image_grid_thw
+    gh, gw = resolve_merged_grid([[1, 44, 78]], spatial_merge_size=2)
+    assert (gh, gw) == (22, 39)
+
+    # Synthetic gradient step on frozen features lowers V2P loss strictly
+    torch.manual_seed(0)
+    head = GUIActorAttentionHead.build(d_model=64, d_proj=32)
+    opt = torch.optim.AdamW(head.parameters(), lr=3e-3)
+    actor_h = torch.randn(64)
+    patch_h = torch.randn(8 * 10, 64)
+    loss0, _, _ = v2p_grounding_loss(head(actor_h, patch_h), 8, 10, (0.2, 0.3, 0.4, 0.5))
+    for _ in range(15):
+        opt.zero_grad()
+        loss, _, _ = v2p_grounding_loss(head(actor_h, patch_h), 8, 10, (0.2, 0.3, 0.4, 0.5))
+        loss.backward()
+        opt.step()
+    loss1, _, _ = v2p_grounding_loss(head(actor_h, patch_h), 8, 10, (0.2, 0.3, 0.4, 0.5))
+    assert float(loss1.item()) < float(loss0.item()) * 0.5
