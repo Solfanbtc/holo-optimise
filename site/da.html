@@ -75,6 +75,11 @@ const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const cv = document.createElement("canvas").getContext("2d");
 const tw = (s, px, wt = 400) => { cv.font = `${wt} ${px}px Inter`; return cv.measureText(s).width; };
 const PROV = "Preliminary results.";
+const LOGO = { "Holo3.1": "logos/h.svg", "GUI-Owl-1.5": "logos/owl.png", "UI-Venus-1.5": "logos/ant.png", "UI-Venus-2": "logos/ant.png" };
+/* Company mark in a white disc, after the Holo3.1 figures. */
+const badge = (x, y, r, fam, stroke) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="${stroke}" stroke-width="2"/>
+  <image href="${LOGO[fam]}" x="${x - r * 0.78}" y="${y - r * 0.78}" width="${r * 1.56}" height="${r * 1.56}" preserveAspectRatio="xMidYMid meet"/>`;
+const oursBadge = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="${C.ours}" stroke-width="3"/><circle cx="${x}" cy="${y}" r="${r * 0.38}" fill="${C.ours}"/>`;
 
 const run = (B, s, id) => B.suites[s].runs.find(r => r.run_id === id);
 const base = (B, s) => B.suites[s].runs.find(r => r.role === "baseline" && r.mean_passes === 1);
@@ -130,13 +135,13 @@ function pColumns(B) {
   const sp = "screenspot_pro_full", og = "osworld_g_full";
   const models = [
     { n: "Holo-0.8B", s: "ours", ours: true, sp: run(B, sp, "full_sspro_v2opd27_qk75_zc").accuracy_pct, og: run(B, og, "full_oswg_v2opd27_qk75_zc").accuracy_pct },
-    { n: "Holo3.1", s: "0.8B", sp: base(B, sp).accuracy_pct, og: base(B, og).accuracy_pct },
+    { n: "Holo3.1", f: "Holo3.1", s: "0.8B", sp: base(B, sp).accuracy_pct, og: base(B, og).accuracy_pct },
     ...[["guiowl15_2b", "GUI-Owl-1.5", "2B"], ["uivenus15_2b", "UI-Venus-1.5", "2B"], ["holo31_4b", "Holo3.1", "4B"], ["guiowl15_4b", "GUI-Owl-1.5", "4B"]]
-      .map(([id, n, sz]) => { const m = ext(B, id); return { n, s: sz, sp: m.scores.screenspot_pro, og: m.scores.osworld_g }; }),
+      .map(([id, n, sz]) => { const m = ext(B, id); return { n, f: m.family, s: sz, sp: m.scores.screenspot_pro, og: m.scores.osworld_g }; }),
   ];
   const host = plate("columns", "GUI grounding accuracy", "",
     `Holo-0.8B and Holo3.1-0.8B measured by us in the same harness (H Company reports ${f1(ext(B, "holo31_08b").scores.screenspot_pro)} and ${f1(ext(B, "holo31_08b").scores.osworld_g)} for Holo3.1-0.8B). Other models: scores reported by their authors. OSWorld-G: our 470 bbox items.`);
-  const W = 1072, H = 476, T = 60, Bt = 410, L = 0;
+  const W = 1072, H = 538, T = 60, Bt = 410, L = 0;
   const svg = svgIn(host, W, H);
   const slot = W / models.length, bw = 54, gap = 8;
   const Y = v => Bt - v / 80 * (Bt - T);
@@ -151,8 +156,9 @@ function pColumns(B) {
     const bar = (x, v, c, strong) => `<path d="M${x},${Bt} V${Y(v) + 4} Q${x},${Y(v)} ${x + 4},${Y(v)} H${x + bw - 4} Q${x + bw},${Y(v)} ${x + bw},${Y(v) + 4} V${Bt} Z" fill="${c}"/>
       <text x="${x + bw / 2}" y="${Y(v) - 10}" font-size="16" font-weight="${strong ? 700 : 500}" fill="${strong ? C.ink : C.text}" text-anchor="middle">${f1(v)}</text>`;
     g += bar(x1, m.sp, c1, m.ours) + bar(x2, m.og, c2, m.ours);
-    g += `<text x="${cx}" y="${Bt + 30}" font-size="16" font-weight="${m.ours ? 700 : 600}" fill="${m.ours ? C.ours : C.ink}" text-anchor="middle">${m.n}</text>
-          <text x="${cx}" y="${Bt + 52}" font-size="15" fill="${C.grey}" text-anchor="middle">${m.s}</text>`;
+    g += (m.ours ? oursBadge(cx, Bt + 40, 22) : badge(cx, Bt + 40, 26, m.f, "#E5E7EB")) +
+         `<text x="${cx}" y="${Bt + 94}" font-size="16" font-weight="${m.ours ? 700 : 600}" fill="${m.ours ? C.ours : C.ink}" text-anchor="middle">${m.n}</text>
+          <text x="${cx}" y="${Bt + 116}" font-size="15" fill="${C.grey}" text-anchor="middle">${m.s}</text>`;
   });
   svg.innerHTML = g;
 }
@@ -183,11 +189,11 @@ function pFamilies(B) {
     pts.push(...P);
   });
   const ob = { x: X(0.8), y: Y(o.accuracy_pct) }, bb = { x: X(0.8), y: Y(b.accuracy_pct) };
-  pts.forEach(p => lab.block(p.x - 11, p.y - 11, 22, 22));
+  pts.forEach(p => lab.block(p.x - 18, p.y - 18, 36, 36));
   lab.block(ob.x - 14, ob.y - 14, 28, 28); lab.block(bb.x - 10, bb.y - 10, 20, 20); lab.block(ob.x - 3, ob.y, 6, bb.y - ob.y);
   lab.block(R - 420, T - 10, 420, 26);
   g += `<line x1="${bb.x}" x2="${ob.x}" y1="${bb.y - 9}" y2="${ob.y + 13}" stroke="${C.grey}" stroke-width="2" stroke-dasharray="6 5"/>`;
-  pts.forEach(p => g += `<circle cx="${p.x}" cy="${p.y}" r="10" fill="#fff" stroke="${p.c}" stroke-width="2.5"/><circle cx="${p.x}" cy="${p.y}" r="4" fill="${p.c}"/>`);
+  pts.forEach(p => g += badge(p.x, p.y, 17, p.m.family, p.c));
   g += `<circle cx="${bb.x}" cy="${bb.y}" r="8" fill="#fff" stroke="${C.grey}" stroke-width="2.5"/>
         <circle cx="${ob.x}" cy="${ob.y}" r="13" fill="#fff" stroke="${C.ours}" stroke-width="3"/><circle cx="${ob.x}" cy="${ob.y}" r="5.5" fill="${C.ours}"/>`;
   let t = "";
