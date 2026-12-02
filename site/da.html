@@ -13,9 +13,9 @@
   body { margin: 0; background: #F3F4F6; color: var(--ink); font-family: 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
   main { max-width: 1260px; margin: 0 auto; padding: 48px 30px 120px; }
   .intro { font-size: 15px; line-height: 1.6; color: #4B5563; max-width: 76ch; margin: 0 0 8px; }
-  .plate-head { display: flex; justify-content: space-between; align-items: center; margin: 40px 0 10px; }
-  .plate-head span { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #6B7280; }
-  .plate-head button { font: 500 12.5px 'Inter', sans-serif; background: var(--ink); color: #fff; border: 0; padding: 8px 14px; cursor: pointer; }
+  .plate-head { display: flex; justify-content: space-between; align-items: center; margin: 36px 0 8px; }
+  .plate-head span { font-size: 13px; font-weight: 500; color: #6B7280; }
+  .plate-head button { font: 500 12.5px 'Inter', sans-serif; background: #fff; color: var(--ink); border: 1px solid #D1D5DB; padding: 5px 12px; cursor: pointer; }
   .fit { width: 100%; overflow: hidden; }
   .scaler { width: 1200px; transform-origin: 0 0; transform: scale(var(--k, 1)); }
 
@@ -24,7 +24,7 @@
   .plate h3 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
   .plate .sub { margin: 6px 0 0; font-size: 19px; color: var(--grey); }
   .plate .notes { margin-top: 26px; font-size: 13.5px; line-height: 1.55; color: var(--grey); }
-  .plate .notes .prov { color: var(--ours); font-weight: 500; }
+  
   .plate svg { display: block; margin-top: 10px; overflow: visible; }
   svg text { font-family: 'Inter', sans-serif; }
 
@@ -52,23 +52,16 @@
 </head>
 <body>
 <main>
-  <p class="intro">Le style reprend les figures de H Company pour Holo3.1 : fond blanc, Inter, gris discrets.
-    L'orange est réservé à notre modèle ; les autres modèles et les familles reliées par des lignes restent en gris et en vert sauge.
-    Tant que l'entraînement tourne, chaque planche porte la mention « Provisional ». Les chiffres viennent de <code>data/benchmarks_bundle.json</code>.</p>
+  <div class="plate-head"><span>Columns</span><button data-export="columns">PNG</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="columns"></div></div></div>
 
-  <div class="plate-head"><span>01 · Tableau</span><button data-export="table">Exporter PNG 2x</button></div>
-  <div class="fit"><div class="scaler"><div class="plate" id="table"></div></div></div>
-
-  <div class="plate-head"><span>02 · Familles de modèles</span><button data-export="families">Exporter PNG 2x</button></div>
+  <div class="plate-head"><span>Size</span><button data-export="families">PNG</button></div>
   <div class="fit"><div class="scaler"><div class="plate" id="families"></div></div></div>
 
-  <div class="plate-head"><span>03 · Précision et nombre d'appels</span><button data-export="compute">Exporter PNG 2x</button></div>
+  <div class="plate-head"><span>Calls per click</span><button data-export="compute">PNG</button></div>
   <div class="fit"><div class="scaler"><div class="plate" id="compute"></div></div></div>
 
-  <div class="plate-head"><span>04 · Avant, après</span><button data-export="before-after">Exporter PNG 2x</button></div>
-  <div class="fit"><div class="scaler"><div class="plate" id="before-after"></div></div></div>
-
-  <div class="plate-head"><span>05 · Zoom Consistency</span><button data-export="confidence">Exporter PNG 2x</button></div>
+  <div class="plate-head"><span>Zoom Consistency</span><button data-export="confidence">PNG</button></div>
   <div class="fit"><div class="scaler"><div class="plate" id="confidence"></div></div></div>
 </main>
 
@@ -81,7 +74,7 @@ const pfmt = p => p < 1e-3 ? p.toExponential(1).replace("e-", "e−") : p.toFixe
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const cv = document.createElement("canvas").getContext("2d");
 const tw = (s, px, wt = 400) => { cv.font = `${wt} ${px}px Inter`; return cv.measureText(s).width; };
-const PROV = `<span class="prov">Provisional: training is still running.</span>`;
+const PROV = "Preliminary results.";
 
 const run = (B, s, id) => B.suites[s].runs.find(r => r.run_id === id);
 const base = (B, s) => B.suites[s].runs.find(r => r.role === "baseline" && r.mean_passes === 1);
@@ -131,51 +124,37 @@ function Labeler(bounds) {
   };
 }
 
-/* 01. Release table. */
-function pTable(B) {
-  const sp = "screenspot_pro_full", og = "osworld_g_full", v2 = "screenspot_v2_confirm";
-  const o = { sp: run(B, sp, "full_sspro_v2opd27_qk75_zc"), og: run(B, og, "full_oswg_v2opd27_qk75_zc"), v2: run(B, v2, "devconfirm_v2opd27_qk75_1pass") };
-  const b = { sp: base(B, sp), og: base(B, og), v2: base(B, v2) };
-  const cols = [
-    { h: "Holo-0.8B", s: "post-trained", ours: true },
-    { h: "Holo3.1-0.8B", s: "base" },
-    { h: "GUI-Owl-1.5-2B", s: "Alibaba", m: ext(B, "guiowl15_2b") },
-    { h: "UI-Venus-1.5-2B", s: "Ant Group", m: ext(B, "uivenus15_2b") },
-    { h: "Holo3.1-4B", s: "H Company", m: ext(B, "holo31_4b") },
-    { h: "GUI-Owl-1.5-4B", s: "Alibaba", m: ext(B, "guiowl15_4b") },
+
+/* Column chart: one group per model, one bar per benchmark. */
+function pColumns(B) {
+  const sp = "screenspot_pro_full", og = "osworld_g_full";
+  const models = [
+    { n: "Holo-0.8B", s: "ours", ours: true, sp: run(B, sp, "full_sspro_v2opd27_qk75_zc").accuracy_pct, og: run(B, og, "full_oswg_v2opd27_qk75_zc").accuracy_pct },
+    { n: "Holo3.1", s: "0.8B", sp: base(B, sp).accuracy_pct, og: base(B, og).accuracy_pct },
+    ...[["guiowl15_2b", "GUI-Owl-1.5", "2B"], ["uivenus15_2b", "UI-Venus-1.5", "2B"], ["holo31_4b", "Holo3.1", "4B"], ["guiowl15_4b", "GUI-Owl-1.5", "4B"]]
+      .map(([id, n, sz]) => { const m = ext(B, id); return { n, s: sz, sp: m.scores.screenspot_pro, og: m.scores.osworld_g }; }),
   ];
-  const rows = [
-    { sec: "Professional desktop" },
-    { n: "ScreenSpot-Pro", d: "1,581 items", v: [o.sp.accuracy_pct, b.sp.accuracy_pct, "screenspot_pro"] },
-    { n: "Icon targets", d: "ScreenSpot-Pro", v: [o.sp.icon_pct, b.sp.icon_pct, null] },
-    { n: "Text targets", d: "ScreenSpot-Pro", v: [o.sp.text_pct, b.sp.text_pct, null] },
-    { sec: "Ubuntu desktop", rule: true },
-    { n: "OSWorld-G †", d: "470 bbox items", v: [o.og.accuracy_pct, b.og.accuracy_pct, "osworld_g"] },
-    { sec: "Mobile and web", rule: true },
-    { n: "ScreenSpot-v2 ‡", d: "379-item dev subset", v: [o.v2.accuracy_pct, b.v2.accuracy_pct, null] },
-  ];
-  const host = plate("table", "Holo-0.8B against base and peer models",
-    "Accuracy, % of clicks inside the target box",
-    `Holo-0.8B and Holo3.1-0.8B base are evaluated by us on the same items; starred numbers are reported from the original source and were not re-run.
-     Holo-0.8B uses Zoom Consistency (about 3 model calls per click), except ScreenSpot-v2 (one pass). H Company reports ${f1(ext(B, "holo31_08b").scores.screenspot_pro)} for Holo3.1-0.8B on ScreenSpot-Pro; our harness gives ${f1(b.sp.accuracy_pct)}.
-     Underline: best score among models of 2B parameters or fewer. † Our set keeps the bbox items of OSWorld-G; reported numbers use the full set. ‡ Not comparable to the official 1,272-item set, so reported numbers are not shown.`);
-  let h = `<table class="t1"><thead><tr><th class="grp"></th><th class="grp ours"></th><th class="grp" colspan="3">2B or fewer</th><th class="grp sep" colspan="2">4B, for reference</th></tr><tr><th></th>`;
-  cols.forEach((c, i) => h += `<th class="${c.ours ? "ours" : ""} ${i === 4 ? "sep" : ""}">${c.h}<small>${c.s}</small></th>`);
-  h += `</tr></thead><tbody>`;
-  rows.forEach(r => {
-    if (r.sec) { h += `<tr class="section ${r.rule ? "rule" : ""}"><td>${r.sec}</td><td class="ours"></td><td colspan="3"></td><td class="sep" colspan="2"></td></tr>`; return; }
-    const vals = cols.map((c, i) => i === 0 ? r.v[0] : i === 1 ? r.v[1] : (r.v[2] && c.m.scores[r.v[2]] != null ? c.m.scores[r.v[2]] : null));
-    const best = Math.max(...vals.slice(0, 4).filter(v => v != null));
-    h += `<tr><td class="name">${r.n}<small>${r.d}</small></td>`;
-    vals.forEach((v, i) => {
-      const cls = `${i === 0 ? "ours" : ""} ${i === 4 ? "sep" : ""}`;
-      if (v == null) { h += `<td class="${cls}">—</td>`; return; }
-      const txt = `${f1(v)}%${i >= 2 ? `<span class="star">*</span>` : ""}`;
-      h += `<td class="${cls}">${i < 4 && v === best ? `<b>${txt}</b>` : txt}</td>`;
-    });
-    h += `</tr>`;
+  const host = plate("columns", "GUI grounding accuracy", "",
+    `Holo-0.8B and Holo3.1-0.8B measured by us in the same harness (H Company reports ${f1(ext(B, "holo31_08b").scores.screenspot_pro)} and ${f1(ext(B, "holo31_08b").scores.osworld_g)} for Holo3.1-0.8B). Other models: scores reported by their authors. OSWorld-G: our 470 bbox items.`);
+  const W = 1072, H = 476, T = 60, Bt = 410, L = 0;
+  const svg = svgIn(host, W, H);
+  const slot = W / models.length, bw = 54, gap = 8;
+  const Y = v => Bt - v / 80 * (Bt - T);
+  let g = "";
+  // Legend
+  g += `<rect x="0" y="4" width="14" height="14" rx="2" fill="${C.text}"/><text x="22" y="16" font-size="15" fill="${C.text}">ScreenSpot-Pro</text>
+        <rect x="160" y="4" width="14" height="14" rx="2" fill="#B8C0CC"/><text x="182" y="16" font-size="15" fill="${C.text}">OSWorld-G</text>`;
+  g += `<line x1="0" x2="${W}" y1="${Bt}" y2="${Bt}" stroke="#D1D5DB" stroke-width="1.5"/>`;
+  models.forEach((m, i) => {
+    const cx = L + slot * i + slot / 2, x1 = cx - bw - gap / 2, x2 = cx + gap / 2;
+    const c1 = m.ours ? C.ours : C.text, c2 = m.ours ? "#EFA182" : "#B8C0CC";
+    const bar = (x, v, c, strong) => `<path d="M${x},${Bt} V${Y(v) + 4} Q${x},${Y(v)} ${x + 4},${Y(v)} H${x + bw - 4} Q${x + bw},${Y(v)} ${x + bw},${Y(v) + 4} V${Bt} Z" fill="${c}"/>
+      <text x="${x + bw / 2}" y="${Y(v) - 10}" font-size="16" font-weight="${strong ? 700 : 500}" fill="${strong ? C.ink : C.text}" text-anchor="middle">${f1(v)}</text>`;
+    g += bar(x1, m.sp, c1, m.ours) + bar(x2, m.og, c2, m.ours);
+    g += `<text x="${cx}" y="${Bt + 30}" font-size="16" font-weight="${m.ours ? 700 : 600}" fill="${m.ours ? C.ours : C.ink}" text-anchor="middle">${m.n}</text>
+          <text x="${cx}" y="${Bt + 52}" font-size="15" fill="${C.grey}" text-anchor="middle">${m.s}</text>`;
   });
-  host.innerHTML = `<div class="tcard">${h}</tbody></table></div>`;
+  svg.innerHTML = g;
 }
 
 /* 02. Families joined by lines, after the Holo3.1 score-vs-cost figure. */
@@ -186,9 +165,8 @@ function pFamilies(B) {
   const Y = v => Bt - (v - 47) / (77 - 47) * (Bt - T);
   const b = base(B, "screenspot_pro_full"), o = run(B, "screenspot_pro_full", "full_sspro_v2opd27_qk75_zc");
   const fams = [{ f: "Holo3.1", c: C.holo }, { f: "GUI-Owl-1.5", c: C.owl }, { f: "UI-Venus-1.5", c: C.venus }, { f: "UI-Venus-2", c: C.venus }];
-  const host = plate("families", "ScreenSpot-Pro accuracy vs. model size",
-    "Total parameters, log scale. Lines join the sizes of one model family.",
-    `Family points are reported by each team in its own harness and were not re-run. Holo3.1-0.8B base: ${f1(ext(B, "holo31_08b").scores.screenspot_pro)} reported, ${f1(b.accuracy_pct)} in our harness (hollow point); Holo-0.8B is measured in that same harness.`);
+  const host = plate("families", "ScreenSpot-Pro accuracy vs. model size", "",
+    `Other models: scores reported by their authors. Hollow point: Holo3.1-0.8B measured in our harness, the reference for Holo-0.8B.`);
   const svg = svgIn(host, W, H);
   let g = "";
   for (let v = 50; v <= 75; v += 5) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}" stroke-width="1.5"/><text x="${L - 14}" y="${Y(v) + 6}" font-size="17" fill="${C.axis}" text-anchor="end">${v}%</text>`;
@@ -213,14 +191,14 @@ function pFamilies(B) {
   g += `<circle cx="${bb.x}" cy="${bb.y}" r="8" fill="#fff" stroke="${C.grey}" stroke-width="2.5"/>
         <circle cx="${ob.x}" cy="${ob.y}" r="13" fill="#fff" stroke="${C.ours}" stroke-width="3"/><circle cx="${ob.x}" cy="${ob.y}" r="5.5" fill="${C.ours}"/>`;
   let t = "";
-  t += lab.place(ob.x, ob.y, [{ t: "Holo-0.8B (ours)", px: 18, wt: 700, fill: C.ink }, { t: `${f1(o.accuracy_pct)}%`, px: 16, fill: C.ours, wt: 600 }], [[22, -24]]);
-  t += lab.place(bb.x, bb.y, [{ t: "Holo3.1-0.8B base, our harness", px: 15, fill: C.grey }, { t: `${f1(b.accuracy_pct)}%`, px: 15, fill: C.grey }], [[18, -20]]);
+  t += lab.place(ob.x, ob.y, [{ t: `Holo-0.8B  ${f1(o.accuracy_pct)}`, px: 18, wt: 700, fill: C.ours }], [[22, -12]]);
+  t += lab.place(bb.x, bb.y, [{ t: `Holo3.1-0.8B, our harness  ${f1(b.accuracy_pct)}`, px: 15, fill: C.grey }], [[18, -10]]);
   const groups = [];
   pts.slice().sort((a, c) => a.y - c.y).forEach(p => {
     const q = groups.find(q => Math.hypot(q.x - p.x, q.y - p.y) < 16);
     q ? q.ms.push(p.m) : groups.push({ x: p.x, y: p.y, ms: [p.m] });
   });
-  groups.forEach(q => t += lab.place(q.x, q.y, q.ms.flatMap(m => [{ t: m.label, px: 15, wt: 600, fill: C.text }, { t: `${f1(m.scores.screenspot_pro)}%`, px: 14, fill: C.grey }])));
+  groups.forEach(q => t += lab.place(q.x, q.y, q.ms.map(m => ({ t: `${m.label}  ${f1(m.scores.screenspot_pro)}`, px: 15, wt: 500, fill: C.text }))));
   let lx0 = R;
   [["UI-Venus", C.venus], ["GUI-Owl-1.5", C.owl], ["Holo3.1", C.holo]].forEach(([n, c]) => {
     lx0 -= tw(n, 15) + 52;
@@ -241,8 +219,8 @@ function pCompute(B) {
   const X = c => L + (c - 0.5) / (5.5 - 0.5) * (R - L);
   const Y = v => Bt - (v - 48) / (66 - 48) * (Bt - T);
   const host = plate("compute", "Accuracy vs. model calls per click",
-    "ScreenSpot-Pro, 1,581 items",
-    "Calls per click: mean number of model passes per item, measured. The router picks per item between Holo-0.8B with re-grounding and the base model with recursive zoom; it is a two-model system.");
+    "ScreenSpot-Pro",
+    "The router combines two 0.8B models.");
   const svg = svgIn(host, W, H);
   let g = "";
   for (let v = 50; v <= 65; v += 5) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}" stroke-width="1.5"/><text x="${L - 14}" y="${Y(v) + 6}" font-size="17" fill="${C.axis}" text-anchor="end">${v}%</text>`;
@@ -263,45 +241,13 @@ function pCompute(B) {
   svg.innerHTML = g;
 }
 
-/* 04. Before / after per benchmark. */
-function pBeforeAfter(B) {
-  const W = 1072, H = 400;
-  const rows = [
-    { s: "screenspot_pro_full", id: "full_sspro_v2opd27_qk75_zc", n: "ScreenSpot-Pro", d: "1,581 items", m: "Zoom Consistency" },
-    { s: "osworld_g_full", id: "full_oswg_v2opd27_qk75_zc", n: "OSWorld-G", d: "470 bbox items", m: "Zoom Consistency" },
-    { s: "screenspot_v2_confirm", id: "devconfirm_v2opd27_qk75_1pass", n: "ScreenSpot-v2", d: "379-item dev subset", m: "one pass" },
-  ].map(r => ({ ...r, b: base(B, r.s), o: run(B, r.s, r.id) }));
-  const host = plate("before-after", "Holo3.1-0.8B before and after post-training",
-    "Same harness, same items", "p: exact McNemar test on paired items.");
-  const svg = svgIn(host, W, H);
-  const x0 = 330, x1 = W - 30, lo = 40, hi = 100, X = v => x0 + (v - lo) / (hi - lo) * (x1 - x0);
-  let g = "";
-  for (let v = lo; v <= hi; v += 10) g += `<line x1="${X(v)}" x2="${X(v)}" y1="40" y2="${H - 50}" stroke="${C.grid}" stroke-width="1.5"/><text x="${X(v)}" y="${H - 18}" font-size="16" fill="${C.axis}" text-anchor="middle">${v}%</text>`;
-  g += `<circle cx="${x0 + 8}" cy="14" r="7" fill="#fff" stroke="${C.grey}" stroke-width="2.5"/><text x="${x0 + 22}" y="19" font-size="15" fill="${C.text}">Holo3.1-0.8B base</text>
-        <circle cx="${x0 + 186}" cy="14" r="8" fill="${C.ours}"/><text x="${x0 + 200}" y="19" font-size="15" fill="${C.text}">Holo-0.8B, post-trained</text>`;
-  rows.forEach((r, i) => {
-    const y = 90 + i * 100, xb = X(r.b.accuracy_pct), xo = X(r.o.accuracy_pct), d = r.o.paired;
-    const vo = f1(r.o.accuracy_pct);
-    g += `<text x="0" y="${y - 2}" font-size="19" font-weight="600" fill="${C.ink}">${r.n}</text>
-          <text x="0" y="${y + 22}" font-size="15" fill="${C.grey}">${r.d}</text>
-          <line x1="${xb + 9}" x2="${xo - 11}" y1="${y}" y2="${y}" stroke="${C.ours}" stroke-width="3"/>
-          <circle cx="${xb}" cy="${y}" r="8" fill="#fff" stroke="${C.grey}" stroke-width="2.5"/>
-          <circle cx="${xo}" cy="${y}" r="10" fill="${C.ours}"/>
-          <text x="${xb - 18}" y="${y + 6}" font-size="17" fill="${C.grey}" text-anchor="end">${f1(r.b.accuracy_pct)}</text>
-          <text x="${xo + 20}" y="${y + 7}" font-size="19" font-weight="700" fill="${C.ink}">${vo}</text>
-          <text x="${xo + 30 + tw(vo, 19, 700)}" y="${y + 7}" font-size="16" font-weight="600" fill="${C.ours}">+${f1(d.delta_pts)}</text>
-          <text x="${xo + 20}" y="${y + 30}" font-size="14" fill="${C.grey}">${r.m}, p = ${pfmt(d.mcnemar_p)}</text>`;
-  });
-  svg.innerHTML = g;
-}
-
 /* 05. Zoom Consistency as a confidence signal. */
 function pConfidence(B) {
   const W = 1072, H = 470, L = 70, R = W, T = 40, Bt = H - 74, gap = 8;
   const z = B.zoom_consistency;
   const host = plate("confidence", "Accuracy by Zoom Consistency score",
-    `Holo-0.8B on ScreenSpot-Pro, ${z.n_total.toLocaleString("en-US")} items`,
-    "zc = max(0, 1 − 2 × drift between successive zoom passes). Computed at inference, with no training and no calibration.");
+    "Holo-0.8B on ScreenSpot-Pro",
+    "zc: how much the model's click moves between zoom levels (1 = it does not move).");
   const svg = svgIn(host, W, H);
   const Y = v => Bt - v / 100 * (Bt - T);
   let g = "";
@@ -318,7 +264,7 @@ function pConfidence(B) {
 }
 
 Promise.all([fetch("./data/benchmarks_bundle.json").then(r => r.json()), document.fonts.ready]).then(([B]) => {
-  pTable(B); pFamilies(B); pCompute(B); pBeforeAfter(B); pConfidence(B);
+  pColumns(B); pFamilies(B); pCompute(B); pConfidence(B);
   const fit = () => document.querySelectorAll(".fit").forEach(f => {
     const k = f.clientWidth / 1200, inner = f.firstElementChild;
     inner.style.setProperty("--k", k);
