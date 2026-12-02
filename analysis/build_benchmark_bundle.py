@@ -345,7 +345,7 @@ def main() -> int:
          "A 20x20 px icon stays under 0.4 ViT token (32x32 px per token)."),
         ("Dual-image [overview, crop]", "SS-Pro (n=1581)", "full_sspro_08b_context_zoom", "full_sspro_08b_baseline",
          "Coordinate-frame confusion between the two images (never seen in pre-training)."),
-        ("Full-FT ViT on noisy ShowUI", "OSWorld-G (n=470)", "full_oswg_08b_wave1_fullft", "full_oswg_08b_baseline",
+        ("Full-FT ViT on noisy ShowUI", "OSWorld-G (n=470)", "full_oswg_08b_wave1_clean", "full_oswg_08b_baseline",
          "Destroys the pre-trained ViT; LoRA on DeltaNet + PatchMerger protects vision."),
         ("Blind 4-quadrant scan without abstention", "OSWorld-G (n=470)", "full_oswg_v2opd27_qk75_zc_quad", "full_oswg_v2opd27_qk75_reground",
          "Without an absent class the model self-confirms a distractor (zc = 0.99)."),

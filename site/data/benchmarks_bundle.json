@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-02T16:55:21+00:00",
+  "generated_at_utc": "2026-12-02T17:02:40+00:00",
   "source_drive_root": "/Users/paul/Library/CloudStorage/GoogleDrive-roulleaupaul7@gmail.com/Mon Drive/holo-optimise-runs",
   "manifest": {
     "dev_confirm.jsonl": {
@@ -1743,13 +1743,13 @@
       "name": "Full-FT ViT on noisy ShowUI",
       "benchmark": "OSWorld-G (n=470)",
       "cause": "Destroys the pre-trained ViT; LoRA on DeltaNet + PatchMerger protects vision.",
-      "run_id": "full_oswg_08b_wave1_fullft",
+      "run_id": "full_oswg_08b_wave1_clean",
       "reference_run_id": "full_oswg_08b_baseline",
       "verified": true,
-      "delta_pts": -14.89,
-      "n01_improved": 21,
-      "n10_regressed": 91,
-      "mcnemar_p": 1.419861081655098e-11
+      "delta_pts": -3.83,
+      "n01_improved": 32,
+      "n10_regressed": 50,
+      "mcnemar_p": 0.05980833833431617
     },
     {
       "name": "Blind 4-quadrant scan without abstention",

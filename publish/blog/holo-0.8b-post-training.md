@@ -123,7 +123,7 @@ Two caveats. First, harnesses differ: H Company reports 54.3 for Holo3.1-0.8B on
 |---|---|---:|---|---|
 | Zoom without upscale (TwoPassZoom) | SS-Pro (n=200) | -4.50 (+14/−23, p = 0.188) | A 20x20 px icon stays under 0.4 ViT token (32x32 px per token). | re-computed from runs |
 | Dual-image [overview, crop] | SS-Pro (n=1581) | -14.23 (+104/−329, p = 2.8e-28) | Coordinate-frame confusion between the two images (never seen in pre-training). | re-computed from runs |
-| Full-FT ViT on noisy ShowUI | OSWorld-G (n=470) | -14.89 (+21/−91, p = 1.4e-11) | Destroys the pre-trained ViT; LoRA on DeltaNet + PatchMerger protects vision. | re-computed from runs |
+| Full-FT ViT on noisy ShowUI | OSWorld-G (n=470) | -3.83 (+32/−50, p = 0.060) | Destroys the pre-trained ViT; LoRA on DeltaNet + PatchMerger protects vision. | re-computed from runs |
 | Blind 4-quadrant scan without abstention | OSWorld-G (n=470) | -3.19 (+17/−32, p = 0.044) | Without an absent class the model self-confirms a distractor (zc = 0.99). | re-computed from runs |
 | Zero-shot Yes/No binary arbiter | SS-Pro (n=200) | -3.00 | 0.8B is not calibrated on binary VQA; equal voting overrides pass 3. | documented, run not on Drive |
 | Averaging two distant clicks (>0.5% diag) | SS-Pro (n=200) | -2.50 | The midpoint lands in the empty gap between two 16 px icons. | documented, run not on Drive |
