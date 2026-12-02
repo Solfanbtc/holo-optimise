@@ -101,8 +101,8 @@ def make_hard_negative_crop(
         if bx2 <= x1 - 12 or bx1 >= x2 + 12 or by2 <= y1 - 12 or by1 >= y2 + 12:
             crop = image.crop((bx1, by1, bx2, by2)).convert("RGB")
             eff = min(upscale, max_edge / max(cw, ch, 1))
-            if eff > 1.05:
-                crop = crop.resize((int(round(cw * eff)), int(round(ch * eff))), Image.Resampling.LANCZOS)
+            if eff > 1.05 or eff < 0.99:
+                crop = crop.resize((max(32, int(round(cw * eff))), max(32, int(round(ch * eff)))), Image.Resampling.LANCZOS)
             return crop, (bx1, by1, bx2, by2)
     return None
 
@@ -199,7 +199,11 @@ def train_abstention_lora(
             c_im, c_bbox = augment.synthetic_zoom_crop(raw_im, row["bbox"], rng, min_scale=0.45, max_scale=0.60)
             cw, ch = c_im.size
             eff = min(1.8, max_image_edge / max(cw, ch, 1))
-            crop_im = c_im.resize((int(round(cw * eff)), int(round(ch * eff))), Image.Resampling.LANCZOS) if eff > 1.05 else c_im
+            crop_im = (
+                c_im.resize((max(32, int(round(cw * eff))), max(32, int(round(ch * eff)))), Image.Resampling.LANCZOS)
+                if (eff > 1.05 or eff < 0.99)
+                else c_im
+            )
             cx = (c_bbox[0] + c_bbox[2]) / 2.0
             cy = (c_bbox[1] + c_bbox[3]) / 2.0
             nx = max(0, min(1000, int(round((cx / max(cw, 1)) * 1000.0))))

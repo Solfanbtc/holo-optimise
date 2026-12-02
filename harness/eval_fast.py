@@ -289,8 +289,14 @@ def _make_upscaled_crop(
     cy: float,
     crop_ratio: float,
     upscale_factor: float,
-    max_upscaled_edge: int = 3456,
+    max_upscaled_edge: int | None = None,
 ) -> tuple[Image.Image, tuple[int, int, int, int], int, int]:
+    if max_upscaled_edge is None:
+        import torch
+        if torch.cuda.is_available() and (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) < 20.0:
+            max_upscaled_edge = 1280
+        else:
+            max_upscaled_edge = 3456
     w, h = image.size
     bx1, by1, bx2, by2 = compute_crop_box(cx, cy, w, h, crop_ratio=crop_ratio)
     crop = image.crop((bx1, by1, bx2, by2))
@@ -298,7 +304,7 @@ def _make_upscaled_crop(
     scale = min(upscale_factor, max_upscaled_edge / max(cw, ch, 1))
     up_crop = (
         crop.resize((max(32, int(round(cw * scale))), max(32, int(round(ch * scale)))), Image.Resampling.LANCZOS)
-        if scale > 1.05
+        if (scale > 1.05 or scale < 0.99)
         else crop
     )
     return up_crop, (bx1, by1, bx2, by2), cw, ch
@@ -395,6 +401,9 @@ def run_fast_eval(
             instrs = [r["instruction"] for r in batch_rows]
 
             # Optional Entropy-Guided 4K Toolbar Carving on Pass 1 (magnifies dense toolbars 1.5x-2.4x at same ViT tokens!)
+            low_vram_gpu = (
+                device == "cuda" and (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) < 20.0
+            )
             p1_images: list[Image.Image] = []
             p1_cmaps: list[CarvingMap | None] = []
             if toolbar_carving:
@@ -406,6 +415,15 @@ def run_fast_eval(
                     else:
                         p1_images.append(im)
                         p1_cmaps.append(None)
+            elif low_vram_gpu:
+                for im in images:
+                    w0, h0 = im.size
+                    if max(w0, h0) > 1280:
+                        sc = 1280.0 / float(max(w0, h0))
+                        p1_images.append(im.resize((max(32, int(round(w0 * sc))), max(32, int(round(h0 * sc)))), Image.Resampling.LANCZOS))
+                    else:
+                        p1_images.append(im)
+                    p1_cmaps.append(None)
             else:
                 p1_images = images
                 p1_cmaps = [None] * len(images)
@@ -415,10 +433,13 @@ def run_fast_eval(
                 model, processor, p1_images, instrs, device, soft_digit=soft_digit
             )
             p1_xy: list[tuple[float | None, float | None]] = []
-            for txt, p1_im, cmap in zip(t1, p1_images, p1_cmaps):
-                px, py = models.parse_coordinates(txt, p1_im.size[0], p1_im.size[1])
-                if cmap is not None and px is not None and py is not None:
-                    px, py = cmap.to_original(px, py)
+            for txt, orig_im, p1_im, cmap in zip(t1, images, p1_images, p1_cmaps):
+                if cmap is not None:
+                    px, py = models.parse_coordinates(txt, p1_im.size[0], p1_im.size[1])
+                    if px is not None and py is not None:
+                        px, py = cmap.to_original(px, py)
+                else:
+                    px, py = models.parse_coordinates(txt, orig_im.size[0], orig_im.size[1])
                 p1_xy.append((px, py))
 
             # Zero-padding single-item rescue for any rare batched parse failure
@@ -427,9 +448,12 @@ def run_fast_eval(
                     rt, rlp, rin, rout, rms = _batched_generate(
                         model, processor, [p1_images[i]], [instrs[i]], device, soft_digit=soft_digit
                     )
-                    rx, ry = models.parse_coordinates(rt[0], p1_images[i].size[0], p1_images[i].size[1])
-                    if p1_cmaps[i] is not None and rx is not None and ry is not None:
-                        rx, ry = p1_cmaps[i].to_original(rx, ry)  # type: ignore[union-attr]
+                    if p1_cmaps[i] is not None:
+                        rx, ry = models.parse_coordinates(rt[0], p1_images[i].size[0], p1_images[i].size[1])
+                        if rx is not None and ry is not None:
+                            rx, ry = p1_cmaps[i].to_original(rx, ry)  # type: ignore[union-attr]
+                    else:
+                        rx, ry = models.parse_coordinates(rt[0], images[i].size[0], images[i].size[1])
                     if rx is not None and ry is not None:
                         t1[i], lp1[i], in1[i], out1[i], p1_xy[i] = rt[0], rlp[0], rin[0], rout[0], (rx, ry)
 
