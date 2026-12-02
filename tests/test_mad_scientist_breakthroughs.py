@@ -364,3 +364,25 @@ def test_holo_grounder_preview_sdk(tmp_path):
         assert im.size == (640, 360)
         # Crosshair drawn at center (320, 180)
         assert im.getpixel((320, 180))[0] > 180
+
+
+def test_master_backtest_stats_and_deltanet_audit():
+    from analysis.build_master_backtest import compute_deltanet_vertical_audit, paired_mcnemar, wilson_ci95
+
+    lo, hi = wilson_ci95(80, 100)
+    assert 0.70 < lo < 0.80 < hi < 0.88
+
+    mc = paired_mcnemar([0] * 20 + [1] * 10, [1] * 28 + [0] * 2)
+    assert mc["wins"] == 20 and mc["losses"] == 2 and mc["p_value"] < 1e-3
+
+    rows = [
+        {"id": "top1", "img_size": [1000, 1000], "bbox": [100, 20, 140, 60]},
+        {"id": "mid1", "img_size": [1000, 1000], "bbox": [100, 480, 140, 520]},
+    ]
+    audit = compute_deltanet_vertical_audit(
+        rows,
+        {"m1": {"top1": {"hit": False}, "mid1": {"hit": True}}},
+    )
+    by_band = {r["band"]: r for r in audit}
+    assert by_band["top_bar [0-12%]"]["m1"] == 0.0
+    assert by_band["mid [35-70%]"]["m1"] == 1.0
