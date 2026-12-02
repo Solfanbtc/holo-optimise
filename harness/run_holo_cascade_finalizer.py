@@ -233,7 +233,10 @@ def run_4k_joint_crop_finalizer(
             bnb_4bit_compute_dtype=torch.bfloat16,
             bnb_4bit_quant_type="nf4",
             bnb_4bit_use_double_quant=True,
+            llm_int8_enable_fp32_cpu_offload=True,
         )
+        if device == "cuda" and vram_gb < 36.0:
+            load_kwargs["max_memory"] = {0: f"{max(18, int(vram_gb) - 2)}GiB", "cpu": "48GiB"}
     else:
         load_kwargs["dtype"] = torch.bfloat16 if device == "cuda" else torch.float32
 
