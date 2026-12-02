@@ -22,8 +22,7 @@ export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
 mkdir -p "$HF_HOME" "$DRIVE" "$V3_DIR" "$LOCAL_POOL"
 
 if [ -f "$DRIVE/holo-optimise.tar.gz" ]; then
-  mkdir -p "$REPO"
-  tar -xzf "$DRIVE/holo-optimise.tar.gz" -C "$REPO"
+  tar -xzf "$DRIVE/holo-optimise.tar.gz" -C /content
 fi
 cd "$REPO"
 
