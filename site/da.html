@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Holo-Optimise — Direction artistique</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js" integrity="sha256-qQtCkJ2AlkJp721fPR5KWn4qTCY6XSp2qecVGQE0MmI=" crossorigin="anonymous"></script>
+<style>
+  :root {
+    --paper: #FAF9F5; --ink: #111827; --slate: #94A3B8; --mute: #6B7280; --hair: #E7E5DF;
+    --ours: #D94E1F; --teal: #0F766E;
+    --serif: 'Newsreader', Georgia, serif; --sans: 'Inter', -apple-system, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #EFEDE7; color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  main { max-width: 1260px; margin: 0 auto; padding: 56px 30px 120px; }
+  .brief h1 { font-family: var(--serif); font-weight: 400; font-size: 40px; letter-spacing: -0.01em; margin: 0 0 14px; }
+  .brief p { font-size: 15.5px; line-height: 1.65; color: #374151; max-width: 72ch; margin: 0 0 10px; }
+  .system { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px; margin: 34px 0 56px; border-top: 1px solid var(--ink); padding-top: 22px; }
+  .system h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); margin: 0 0 14px; }
+  .sw { display: grid; grid-template-columns: 34px 92px 1fr; align-items: center; gap: 12px; font-size: 13.5px; margin-bottom: 9px; }
+  .sw i { width: 34px; height: 22px; display: block; border: 1px solid rgba(0,0,0,0.08); }
+  .sw code { font-family: var(--mono); font-size: 12px; color: var(--mute); }
+  .type div { margin-bottom: 12px; }
+  .type .s { font-family: var(--serif); font-size: 30px; }
+  .type .a { font-size: 17px; font-weight: 500; }
+  .type .m { font-family: var(--mono); font-size: 13px; color: var(--mute); }
+  .type small { display: block; font-size: 12px; color: var(--mute); margin-top: 2px; font-family: var(--sans); font-weight: 400; }
+  .rules { grid-column: 1 / -1; margin-top: 18px; font-size: 14px; line-height: 1.7; color: #374151; }
+  .rules b { color: var(--ink); font-weight: 600; }
+  .plate-head { display: flex; justify-content: space-between; align-items: baseline; margin: 46px 0 12px; }
+  .plate-head span { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
+  .plate-head button { font: 500 12.5px var(--sans); background: var(--ink); color: #fff; border: 0; padding: 8px 14px; cursor: pointer; }
+  /* Plates keep their 1200 x 675 export size; only the wrapper scales them to the screen. */
+  .fit { width: 100%; aspect-ratio: 1200 / 675; overflow: hidden; box-shadow: 0 0 0 1px #DDD9D0; }
+  .scaler { width: 1200px; transform-origin: 0 0; transform: scale(var(--k, 1)); }
+  /* The plate itself: what gets exported. */
+  .plate { width: 1200px; height: 675px; background: var(--paper); position: relative; overflow: hidden; }
+  .plate .t { position: absolute; left: 64px; top: 52px; right: 64px; font-family: var(--serif); font-size: 40px; line-height: 1.12; letter-spacing: -0.012em; font-weight: 400; }
+  .plate .t em { font-style: normal; color: var(--ours); }
+  .plate .st { position: absolute; left: 64px; top: 150px; font-size: 17px; color: var(--mute); }
+  .plate svg { position: absolute; left: 0; top: 0; }
+  .plate .foot { position: absolute; left: 64px; right: 64px; bottom: 30px; display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--mute); border-top: 1px solid var(--hair); padding-top: 12px; }
+  .plate .foot .wm { font-family: var(--serif); font-size: 17px; color: var(--ink); }
+  .plate .foot .prov { color: var(--ours); font-weight: 500; }
+  svg text { font-family: var(--sans); }
+</style>
+</head>
+<body>
+<main>
+  <section class="brief">
+    <h1>Une seule idée : avant, après.</h1>
+    <p>Chaque planche raconte un seul fait, écrit en entier dans le titre. Le graphique ne sert qu'à le prouver.
+      Notre modèle est la seule chose en couleur, en vermillon. Tout le reste, la base comme les autres modèles, est en gris et en encre.
+      L'œil va donc directement de la base (cercle vide) à notre modèle (point plein).</p>
+    <p>Papier chaud, titres en serif, chiffres en sans-serif. Pas de légende, pas de carte, pas de dégradé.
+      Une ligne de note en bas, pas un paragraphe. Format 16:9, 1200 × 675, exporté en 2400 × 1350 pour X et Hugging Face.</p>
+  </section>
+
+  <section class="system">
+    <div>
+      <h2>Couleurs</h2>
+      <div class="sw"><i style="background:#D94E1F"></i><span>Vermillon</span><code>#D94E1F · notre modèle, et rien d'autre</code></div>
+      <div class="sw"><i style="background:#111827"></i><span>Encre</span><code>#111827 · texte, modèles de référence</code></div>
+      <div class="sw"><i style="background:#94A3B8"></i><span>Ardoise</span><code>#94A3B8 · base, autres modèles</code></div>
+      <div class="sw"><i style="background:#0F766E"></i><span>Teal</span><code>#0F766E · confiance (Zoom Consistency) seulement</code></div>
+      <div class="sw"><i style="background:#FAF9F5"></i><span>Papier</span><code>#FAF9F5 · fond</code></div>
+    </div>
+    <div class="type">
+      <h2>Typographie</h2>
+      <div class="s">Newsreader 400<small>titres-phrases, marque</small></div>
+      <div class="a">Inter 500 · 61.8%<small>chiffres, étiquettes, axes</small></div>
+      <div class="m">IBM Plex Mono · p = 2.1e-23<small>statistiques, identifiants de run</small></div>
+    </div>
+    <p class="rules"><b>Règles.</b> Titre = la conclusion, en une phrase. Étiquettes posées sur les points, jamais de légende séparée.
+      Une seule mesure mise en avant par planche. Les latences A100 et L4 ne partagent jamais un axe.
+      Tant que l'entraînement tourne, chaque planche porte la mention « provisional ».</p>
+  </section>
+
+  <div class="plate-head"><span>Planche 1 · le fait principal</span><button data-export="p1">Exporter PNG 2x</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="p1"></div></div></div>
+
+  <div class="plate-head"><span>Planche 2 · la place parmi les autres</span><button data-export="p2">Exporter PNG 2x</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="p2"></div></div></div>
+
+  <div class="plate-head"><span>Planche 3 · le signal de confiance</span><button data-export="p3">Exporter PNG 2x</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="p3"></div></div></div>
+</main>
+
+<script>
+"use strict";
+const C = { ours: "#D94E1F", ink: "#111827", slate: "#94A3B8", mute: "#6B7280", hair: "#E7E5DF", teal: "#0F766E", paper: "#FAF9F5" };
+const W = 1200, H = 675;
+const f1 = x => x.toFixed(1), f2 = x => x.toFixed(2);
+const pfmt = p => p < 1e-3 ? p.toExponential(1).replace("e-", "e−") : p.toFixed(3);
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const ctx = document.createElement("canvas").getContext("2d");
+const tw = (s, font) => { ctx.font = font; return ctx.measureText(s).width; };
+
+function frame(id, title, sub, note) {
+  const el = document.getElementById(id);
+  el.innerHTML = `<div class="t">${title}</div>${sub ? `<div class="st">${sub}</div>` : ""}
+    <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"></svg>
+    <div class="foot"><span><span class="prov">Provisional, training in progress.</span> ${note}</span><span class="wm">Holo-Optimise</span></div>`;
+  return el.querySelector("svg");
+}
+const run = (B, suite, id) => B.suites[suite].runs.find(r => r.run_id === id);
+const base = (B, suite) => B.suites[suite].runs.find(r => r.role === "baseline" && r.mean_passes === 1);
+
+/* Plate 1: before / after, one row per benchmark. */
+function plate1(B) {
+  const rows = [
+    { s: "screenspot_pro_full", id: "full_sspro_v2opd27_qk75_zc", name: "ScreenSpot-Pro", n: "1,581 professional 4K screens", mode: "Zoom Consistency" },
+    { s: "osworld_g_full", id: "full_oswg_v2opd27_qk75_zc", name: "OSWorld-G", n: "470 Ubuntu desktop items", mode: "Zoom Consistency" },
+    { s: "screenspot_v2_confirm", id: "devconfirm_v2opd27_qk75_1pass", name: "ScreenSpot-v2", n: "379-item dev subset", mode: "one pass" },
+  ].map(r => ({ ...r, b: base(B, r.s), o: run(B, r.s, r.id) }));
+  const lead = rows[0];
+  const svg = frame("p1",
+    `Post-training lifts a 0.8B grounding model by <em>${f1(lead.o.paired.delta_pts)} points</em> on professional screens.`,
+    "Holo3.1-0.8B before and after, same harness, same items.",
+    "Accuracy: share of clicks inside the target box. p: exact McNemar test on paired items.");
+  const x0 = 400, x1 = 1060, lo = 40, hi = 100;
+  const X = v => x0 + (v - lo) / (hi - lo) * (x1 - x0);
+  let g = "";
+  for (let v = lo; v <= hi; v += 10) {
+    g += `<line x1="${X(v)}" x2="${X(v)}" y1="222" y2="560" stroke="${C.hair}"/>
+          <text x="${X(v)}" y="584" font-size="13" fill="${C.mute}" text-anchor="middle">${v}%</text>`;
+  }
+  rows.forEach((r, i) => {
+    const y = 268 + i * 116, xb = X(r.b.accuracy_pct), xo = X(r.o.accuracy_pct), d = r.o.paired;
+    g += `<text x="64" y="${y - 4}" font-size="21" font-weight="600" fill="${C.ink}">${r.name}</text>
+          <text x="64" y="${y + 20}" font-size="14" fill="${C.mute}">${r.n}</text>
+          <line x1="${xb}" x2="${xo - 12}" y1="${y}" y2="${y}" stroke="${C.ours}" stroke-width="3"/>
+          <polygon points="${xo - 13},${y - 6} ${xo - 4},${y} ${xo - 13},${y + 6}" fill="${C.ours}"/>
+          <circle cx="${xb}" cy="${y}" r="8" fill="${C.paper}" stroke="${C.slate}" stroke-width="2.5"/>
+          <circle cx="${xo}" cy="${y}" r="10" fill="${C.ours}"/>
+          <text x="${xb - 18}" y="${y + 5}" font-size="17" fill="${C.mute}" text-anchor="end">${f1(r.b.accuracy_pct)}</text>
+          <text x="${xo + 20}" y="${y + 6}" font-size="22" font-weight="600" fill="${C.ours}">${f1(r.o.accuracy_pct)}</text>
+          <text x="${(xb + xo) / 2}" y="${y - 18}" font-size="15" font-weight="600" fill="${C.ours}" text-anchor="middle">+${f1(d.delta_pts)}</text>
+          <text x="${(xb + xo) / 2}" y="${y + 28}" font-size="12" fill="${C.mute}" text-anchor="middle" font-family="IBM Plex Mono">${r.mode} · p = ${pfmt(d.mcnemar_p)}</text>`;
+    if (i < rows.length - 1) g += `<line x1="64" x2="${x1}" y1="${y + 58}" y2="${y + 58}" stroke="${C.hair}"/>`;
+  });
+  g += `<circle cx="${X(40) + 6}" cy="208" r="6" fill="${C.paper}" stroke="${C.slate}" stroke-width="2"/>
+        <text x="${X(40) + 18}" y="212" font-size="13" fill="${C.mute}">base Holo3.1-0.8B</text>
+        <circle cx="${X(40) + 156}" cy="208" r="6" fill="${C.ours}"/>
+        <text x="${X(40) + 168}" y="212" font-size="13" fill="${C.mute}">post-trained</text>`;
+  svg.innerHTML = g;
+}
+
+/* Plate 2: size vs accuracy, ours in colour, every other model grey and labelled in place. */
+function plate2(B) {
+  const ext = B.external_references.models.filter(m => m.scores.screenspot_pro != null);
+  const b = base(B, "screenspot_pro_full"), o = run(B, "screenspot_pro_full", "full_sspro_v2opd27_qk75_zc");
+  const svg = frame("p2",
+    `At 0.8B parameters, <em>${f1(o.accuracy_pct)}%</em> on ScreenSpot-Pro, between the reported 2B and 4B scores.`,
+    "ScreenSpot-Pro accuracy against total parameters, log scale.",
+    "Grey: scores reported by each team in its own harness, not re-run. Holo3.1-0.8B: 54.3 reported, 50.8 in ours.");
+  const L = 120, R = 1080, T = 210, Bt = 560;
+  const X = p => L + (Math.log2(p) - Math.log2(0.5)) / (Math.log2(48) - Math.log2(0.5)) * (R - L);
+  const Y = v => Bt - (v - 45) / (80 - 45) * (Bt - T);
+  let g = "";
+  for (let v = 45; v <= 80; v += 5) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.hair}"/><text x="${L - 14}" y="${Y(v) + 4}" font-size="13" fill="${C.mute}" text-anchor="end">${v}%</text>`;
+  [0.5, 1, 2, 4, 8, 16, 32].forEach(p => g += `<text x="${X(p)}" y="${Bt + 26}" font-size="13" fill="${C.mute}" text-anchor="middle">${p}B</text>`);
+  const boxes = [];
+  const hits = (a) => boxes.some(q => a.x < q.x + q.w && a.x + a.w > q.x && a.y < q.y + q.h && a.y + a.h > q.y);
+  const label = (cx, cy, text, font, fill, weight, pref) => {
+    const w = tw(text, `${weight} ${font}px Inter`), h = font + 2;
+    const cands = pref || [[12, -h / 2], [-12 - w, -h / 2], [12, -h - 8], [-12 - w, -h - 8], [12, 8], [-12 - w, 8], [-w / 2, -h - 14], [-w / 2, 12]];
+    for (const [dx, dy] of cands) {
+      const bx = { x: cx + dx, y: cy + dy, w, h };
+      if (!hits(bx) && bx.x > L && bx.x + w < W - 40) { boxes.push(bx); return `<text x="${bx.x}" y="${bx.y + h - 3}" font-size="${font}" font-weight="${weight}" fill="${fill}">${esc(text)}</text>`; }
+    }
+    return "";
+  };
+  // Points first, so labels avoid them.
+  const pts = ext.map(m => ({ x: X(m.params_b), y: Y(m.scores.screenspot_pro), m }));
+  pts.forEach(p => boxes.push({ x: p.x - 6, y: p.y - 6, w: 12, h: 12 }));
+  const ob = { x: X(0.8), y: Y(o.accuracy_pct) }, bb = { x: X(0.8), y: Y(b.accuracy_pct) };
+  boxes.push({ x: ob.x - 10, y: ob.y - 10, w: 20, h: 20 }, { x: bb.x - 8, y: bb.y - 8, w: 16, h: 16 }, { x: ob.x - 4, y: ob.y, w: 8, h: bb.y - ob.y });
+  let lab = "";
+  lab += label(ob.x, ob.y, `Holo-0.8B, post-trained  ${f1(o.accuracy_pct)}`, 17, C.ours, 600, [[16, -10]]);
+  lab += label(bb.x, bb.y, `Holo3.1-0.8B base, our harness  ${f1(b.accuracy_pct)}`, 13, C.mute, 400, [[14, -8]]);
+  lab += label(ob.x - 6, (ob.y + bb.y) / 2, `+${f1(o.paired.delta_pts)}`, 15, C.ours, 600, [[-50, -9]]);
+  const groups = [];
+  pts.slice().sort((a, b2) => a.y - b2.y).forEach(p => {
+    const g0 = groups.find(q => Math.abs(q.x - p.x) < 2 && Math.abs(q.y - p.y) < 7);
+    const txt = `${p.m.label}  ${f1(p.m.scores.screenspot_pro)}`;
+    g0 ? g0.txt.push(txt) : groups.push({ x: p.x, y: p.y, txt: [txt] });
+  });
+  groups.forEach(q => lab += label(q.x, q.y, q.txt.join("  ·  "), 13, C.mute, 400));
+  pts.forEach(p => g += `<circle cx="${p.x}" cy="${p.y}" r="5.5" fill="${p.m.family === "Holo3.1" ? C.ink : C.slate}"/>`);
+  g += `<line x1="${bb.x}" x2="${ob.x}" y1="${bb.y - 9}" y2="${ob.y + 16}" stroke="${C.ours}" stroke-width="2.5"/>
+        <polygon points="${ob.x - 6},${ob.y + 17} ${ob.x},${ob.y + 11} ${ob.x + 6},${ob.y + 17}" fill="${C.ours}"/>
+        <circle cx="${bb.x}" cy="${bb.y}" r="7" fill="${C.paper}" stroke="${C.slate}" stroke-width="2.5"/>
+        <circle cx="${ob.x}" cy="${ob.y}" r="10" fill="${C.ours}"/>`;
+  svg.innerHTML = g + lab;
+}
+
+/* Plate 3: zoom consistency as a confidence signal. Bar width = share of screens. */
+function plate3(B) {
+  const z = B.zoom_consistency, top = z.bins[z.bins.length - 1];
+  const svg = frame("p3",
+    `When the model agrees with itself across zoom levels, it is right <em style="color:${C.teal}">${f1(top.accuracy_pct)}%</em> of the time.`,
+    `ScreenSpot-Pro accuracy by Zoom Consistency score, ${z.n_total.toLocaleString("en-US")} items. Share of screens under each bar.`,
+    "zc = max(0, 1 − 2 · drift between zoom passes). Computed at inference, no training, no calibration.");
+  const L = 120, R = 1080, T = 222, Bt = 540, gap = 6;
+  const Y = v => Bt - v / 100 * (Bt - T);
+  let g = "";
+  for (let v = 0; v <= 100; v += 25) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.hair}"/><text x="${L - 14}" y="${Y(v) + 4}" font-size="13" fill="${C.mute}" text-anchor="end">${v}%</text>`;
+  const usable = R - L - gap * (z.bins.length - 1) - 104 * 3;
+  let x = L;
+  z.bins.forEach((bin, i) => {
+    const w = i < 3 ? 104 : usable * bin.share_pct / (100 - z.bins.slice(0, 3).reduce((a, b) => a + b.share_pct, 0));
+    const hiB = i >= z.bins.length - 2, fill = hiB ? C.teal : C.slate, op = i === z.bins.length - 1 ? 1 : hiB ? 0.55 : 0.6;
+    g += `<rect x="${x}" y="${Y(bin.accuracy_pct)}" width="${w}" height="${Bt - Y(bin.accuracy_pct)}" fill="${fill}" fill-opacity="${op}"/>
+          <text x="${x + w / 2}" y="${Y(bin.accuracy_pct) - 10}" font-size="${i === z.bins.length - 1 ? 22 : 16}" font-weight="600" fill="${hiB ? C.teal : C.mute}" text-anchor="middle">${f1(bin.accuracy_pct)}%</text>
+          <text x="${x + w / 2}" y="${Bt + 24}" font-size="13" fill="${C.ink}" text-anchor="middle">${bin.label.replace(">=", "≥").replace(" - ", "–")}</text>
+          <text x="${x + w / 2}" y="${Bt + 42}" font-size="12" fill="${C.mute}" text-anchor="middle">${f1(bin.share_pct)}%</text>`;
+    x += w + gap;
+  });
+  g += `<text x="${L}" y="${Bt + 42}" font-size="12" fill="${C.mute}" text-anchor="end" dx="-14">screens</text>
+        <text x="${L}" y="${Bt + 24}" font-size="13" fill="${C.ink}" text-anchor="end" dx="-14">zc</text>`;
+  svg.innerHTML = g;
+}
+
+Promise.all([fetch("./data/benchmarks_bundle.json").then(r => r.json()), document.fonts.ready]).then(([B]) => {
+  plate1(B); plate2(B); plate3(B);
+  document.querySelectorAll("[data-export]").forEach(btn => btn.addEventListener("click", async () => {
+    const id = btn.dataset.export;
+    const url = await htmlToImage.toPng(document.getElementById(id), { pixelRatio: 2, cacheBust: true, backgroundColor: C.paper });
+    const a = document.createElement("a"); a.href = url; a.download = `holo-optimise_da_${id}@2x.png`; a.click();
+  }));
+  const fit = () => document.querySelectorAll(".fit").forEach(f => f.style.setProperty("--k", f.clientWidth / 1200));
+  fit(); addEventListener("resize", fit);
+  window.__DA_READY = true;
+});
+</script>
+</body>
+</html>
