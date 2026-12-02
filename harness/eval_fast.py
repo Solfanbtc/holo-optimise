@@ -348,7 +348,11 @@ def run_fast_eval(
         rows = [rows[i] for i in indices]
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    dtype = (
+        torch.bfloat16
+        if (device == "cuda" and torch.cuda.is_bf16_supported())
+        else (torch.float16 if device == "cuda" else torch.float32)
+    )
     if device == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True

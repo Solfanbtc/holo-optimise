@@ -161,7 +161,11 @@ def run_self_validating_surgery(
         raise ValueError(f"Need >= 20 rows in {calib_jsonl}, got {len(rows)}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    dtype = (
+        torch.bfloat16
+        if (device == "cuda" and torch.cuda.is_bf16_supported())
+        else (torch.float16 if device == "cuda" else torch.float32)
+    )
     processor = AutoProcessor.from_pretrained(model_id)
     model = AutoModelForImageTextToText.from_pretrained(
         model_id, dtype=dtype, device_map="auto" if device == "cuda" else None, attn_implementation="sdpa"

@@ -38,7 +38,11 @@ if [ "$VRAM_GB" -lt 12 ]; then
 fi
 
 EVAL_BS=4
-[ "$VRAM_GB" -lt 20 ] && EVAL_BS=2
+TRAIN_EDGE=1280
+if [ "$VRAM_GB" -lt 20 ]; then
+  EVAL_BS=2
+  TRAIN_EDGE=960
+fi
 
 sync_eval() {
   local rid="$1"
@@ -89,7 +93,7 @@ if [ ! -f "${ABS_OUT}/adapter_config.json" ] && [ ! -f "${ABS_OUT}/abstention_lo
     --base "$BASE_CHAMP" \
     --train-jsonl "${LOCAL_POOL}/train.jsonl" \
     --out-dir "$ABS_OUT" \
-    --max-steps 250 --lora-r 32
+    --max-steps 250 --lora-r 32 --max-image-edge "$TRAIN_EDGE"
 fi
 
 # ==============================================================================
@@ -117,7 +121,7 @@ if [ ! -d "${V3_OUT}/merged_model" ]; then
       --train-jsonl "${FUSED_LOCAL}/super_distill.jsonl" \
       --out-dir "$V3_OUT" \
       --lora-r 64 --on-policy-prob 0.25 \
-      --max-image-edge 1280 --epochs 1
+      --max-image-edge "$TRAIN_EDGE" --epochs 1
   fi
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
 fi

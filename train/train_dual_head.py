@@ -125,7 +125,11 @@ def train_dual_head(
         raise ValueError(f"No training rows found in {train_jsonl}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    dtype = (
+        torch.bfloat16
+        if (device == "cuda" and torch.cuda.is_bf16_supported())
+        else (torch.float16 if device == "cuda" else torch.float32)
+    )
     if device == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
 

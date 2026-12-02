@@ -608,7 +608,12 @@ def train_opd_v2(
         raise RuntimeError(f"Empty training dataset: {train_jsonl}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    # On Turing GPUs (Tesla T4, sm_75), float16 unlocks O(N) Memory-Efficient SDPA instead of 9 GiB math fallback!
+    dtype = (
+        torch.bfloat16
+        if (device == "cuda" and torch.cuda.is_bf16_supported())
+        else (torch.float16 if device == "cuda" else torch.float32)
+    )
 
     processor = AutoProcessor.from_pretrained(student_id)
     has_live_teacher = bool(teacher_id and teacher_id.strip().lower() not in {"none", "offline"})

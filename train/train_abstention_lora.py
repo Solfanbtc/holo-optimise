@@ -136,11 +136,17 @@ def train_abstention_lora(
         raise RuntimeError(f"Empty training dataset: {train_jsonl}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    # On Turing GPUs (Tesla T4, sm_75), bfloat16 forces PyTorch SDPA to fall back to O(N^2) math
+    # attention (9+ GiB OOM!), whereas float16 unlocks O(N) Memory-Efficient SDPA (<200 MB) + 4x speed!
+    dtype = (
+        torch.bfloat16
+        if (device == "cuda" and torch.cuda.is_bf16_supported())
+        else (torch.float16 if device == "cuda" else torch.float32)
+    )
 
     processor = AutoProcessor.from_pretrained(base_model_id)
     base_model = AutoModelForImageTextToText.from_pretrained(
-        base_model_id, dtype=dtype, device_map="auto" if device == "cuda" else None
+        base_model_id, dtype=dtype, device_map="auto" if device == "cuda" else None, attn_implementation="sdpa"
     )
     base_model.gradient_checkpointing_enable()
     base_model.enable_input_require_grads()
@@ -261,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-steps", type=int, default=500)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--lora-r", type=int, default=32)
+    parser.add_argument("--max-image-edge", type=int, default=1280)
     args = parser.parse_args(argv)
 
     train_abstention_lora(
@@ -270,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         max_steps=args.max_steps,
         lr=args.lr,
         lora_r=args.lora_r,
+        max_image_edge=args.max_image_edge,
     )
     return 0
 
