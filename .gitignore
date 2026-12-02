@@ -10,3 +10,11 @@ checkpoints/
 *.bin
 *.gguf
 .DS_Store
+
+# Publication build outputs copied from site/exports and site/ (rebuild with analysis/build_publications.py)
+publish/hf_space/data/
+publish/hf_space/exports/
+publish/hf_space/gallery/
+publish/hf_model_card/assets/
+publish/hf_space/screenshots.html
+publish/hf_space/gallery.html
