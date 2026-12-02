@@ -16,6 +16,8 @@ export HF_HOME="/content/hf_cache"
 export PYTHONPATH="${REPO}"
 export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
 mkdir -p "$HF_HOME" "$DRIVE" "$CKPT_ROOT" "$LOCAL_POOL"
+exec > >(stdbuf -oL tee -a "${DRIVE}/live_a100_2.log") 2>&1
+echo "========== [STRIKE-2] START $(date -u +%Y-%m-%dT%H:%M:%SZ) =========="
 
 if [ -f "$DRIVE/holo-optimise.tar.gz" ]; then
   tar -xzf "$DRIVE/holo-optimise.tar.gz" -C /content
