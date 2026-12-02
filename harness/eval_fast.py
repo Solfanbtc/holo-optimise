@@ -360,7 +360,10 @@ def run_fast_eval(
     has_abstention = False
     if abstention_lora:
         from peft import PeftModel
-        model = PeftModel.from_pretrained(model, abstention_lora, adapter_name="abstention")
+        abs_path = Path(abstention_lora)
+        if not (abs_path / "adapter_config.json").exists() and (abs_path / "abstention_lora_adapter" / "adapter_config.json").exists():
+            abs_path = abs_path / "abstention_lora_adapter"
+        model = PeftModel.from_pretrained(model, str(abs_path), adapter_name="abstention")
         model.disable_adapter_layers()
         has_abstention = True
     model.eval()

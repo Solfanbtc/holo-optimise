@@ -117,7 +117,7 @@ def train_abstention_lora(
     lr: float = 2e-5,
     lora_r: int = 32,
     lora_alpha: int = 64,
-    max_image_edge: int = 1920,
+    max_image_edge: int = 1280,
     seed: int = 42,
 ) -> Path:
     """Train a 40 MB hot-swappable presence/abstention LoRA adapter on clean 50/50 pos/neg crops."""
@@ -246,7 +246,10 @@ def train_abstention_lora(
     adapter_dir = out_dir / "abstention_lora_adapter"
     model.save_pretrained(adapter_dir)
     processor.save_pretrained(adapter_dir)
-    print(f"[abstention] Saved 40MB hot-swappable Abstention LoRA -> {adapter_dir}", flush=True)
+    # Also save adapter directly at `out_dir` so both `out_dir` and `out_dir/abstention_lora_adapter` load cleanly!
+    model.save_pretrained(out_dir)
+    processor.save_pretrained(out_dir)
+    print(f"[abstention] Saved 40MB hot-swappable Abstention LoRA -> {adapter_dir} (+ {out_dir})", flush=True)
     return adapter_dir
 
 

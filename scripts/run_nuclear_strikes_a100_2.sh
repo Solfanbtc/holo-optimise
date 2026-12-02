@@ -83,13 +83,13 @@ BASE_CHAMP="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
 # 2. Train 40 MB Binary Abstention LoRA (~10 min)
 # ==============================================================================
 ABS_OUT="${CKPT_ROOT}/holo4_08b_abstention_lora"
-if [ ! -f "${ABS_OUT}/adapter_config.json" ]; then
-  echo "[STRIKE-2] Training 40 MB Binary Abstention LoRA (r=32, 450 steps)..."
+if [ ! -f "${ABS_OUT}/adapter_config.json" ] && [ ! -f "${ABS_OUT}/abstention_lora_adapter/adapter_config.json" ]; then
+  echo "[STRIKE-2] Training 40 MB Binary Abstention LoRA (r=32, 250 steps)..."
   python3 -m train.train_abstention_lora \
     --base "$BASE_CHAMP" \
     --train-jsonl "${LOCAL_POOL}/train.jsonl" \
     --out-dir "$ABS_OUT" \
-    --max-steps 450 --lora-r 32
+    --max-steps 250 --lora-r 32
 fi
 
 # ==============================================================================
