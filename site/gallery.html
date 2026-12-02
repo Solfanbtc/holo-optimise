@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Holo-0.8B — ScreenSpot-Pro visual gallery</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: #FFFFFF; color: #111827; font-family: 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+    main { max-width: 1280px; margin: 0 auto; padding: 56px 28px 96px; }
+    h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 8px; }
+    .lead { font-size: 15px; line-height: 1.6; color: #4B5563; max-width: 80ch; margin: 0 0 12px; }
+    .runs { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #6B7280; margin: 0 0 40px; }
+    h2 { font-size: 18px; font-weight: 600; margin: 48px 0 6px; padding-top: 18px; border-top: 1.5px solid #111827; }
+    .h2-sub { font-size: 13.5px; color: #6B7280; margin: 0 0 22px; }
+    figure { margin: 0 0 34px; }
+    figure img { width: 100%; height: auto; display: block; border: 1px solid #E5E7EB; }
+    figcaption { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: #4B5563; margin-top: 8px; }
+    figcaption .k { color: #9CA3AF; }
+    figcaption a { color: #0F766E; text-decoration: none; }
+    .empty { color: #9CA3AF; font-size: 13px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Where the 0.8B model now clicks</h1>
+  <p class="lead">
+    ScreenSpot-Pro screenshots go up to 3840 px wide; most targets cover far less than 0.1% of the screen. Each card shows the
+    full screenshot, a 2x crop and a 0.25x snap centred on the target, with the ground-truth box in green, the click of the
+    base Holo3.1-0.8B in red and the click of our post-trained Holo-0.8B in teal. zc is our Zoom Consistency score: the
+    agreement of the model with itself across zoom levels, computed without any training.
+  </p>
+  <p class="runs" id="runs"></p>
+
+  <h2>Fixed by post-training</h2>
+  <p class="h2-sub">Items the base model misses and ours hits. Smallest visible target first, one card per application.</p>
+  <div id="improved"></div>
+
+  <h2>Broken by post-training</h2>
+  <p class="h2-sub">Items the base model hits and ours misses, selected the same way. Shown on purpose.</p>
+  <div id="regressed"></div>
+</main>
+<script>
+  "use strict";
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  async function load(kind) {
+    const host = document.getElementById(kind);
+    try {
+      const items = await (await fetch(`./gallery/index_${kind}.json`)).json();
+      if (!items.length) { host.innerHTML = `<p class="empty">No item.</p>`; return items; }
+      host.innerHTML = items.map(it => `
+        <figure>
+          <a href="./gallery/${it.file}"><img loading="lazy" src="./gallery/${it.file}" alt="${esc(it.instruction)}"/></a>
+          <figcaption>
+            <span><span class="k">instruction</span> ${esc(it.instruction)}</span>
+            <span><span class="k">app</span> ${esc(it.application.replace(/_/g, " "))}</span>
+            <span><span class="k">target</span> ${it.target_area_pct.toFixed(3)}% of the screen, ${esc(it.ui_type)}</span>
+            <span><span class="k">zc</span> ${it.zoom_consistency == null ? "—" : it.zoom_consistency.toFixed(2)}</span>
+            <span><span class="k">id</span> ${esc(it.id)}</span>
+          </figcaption>
+        </figure>`).join("");
+      return items;
+    } catch (e) {
+      host.innerHTML = `<p class="empty">Gallery index not found. Run analysis/visualize.py gallery.</p>`;
+      return [];
+    }
+  }
+  Promise.all([load("improved"), load("regressed")]).then(([a, b]) => {
+    const it = a[0] || b[0];
+    if (it) document.getElementById("runs").textContent = `baseline run: ${it.baseline_run} · ours: ${it.candidate_run} · ScreenSpot-Pro, all 1,581 items`;
+  });
+</script>
+</body>
+</html>
