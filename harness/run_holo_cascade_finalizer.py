@@ -236,7 +236,8 @@ def run_4k_joint_crop_finalizer(
             llm_int8_enable_fp32_cpu_offload=True,
         )
         if device == "cuda" and vram_gb < 36.0:
-            load_kwargs["max_memory"] = {0: f"{max(18, int(vram_gb) - 2)}GiB", "cpu": "48GiB"}
+            # Leave >= 6 GiB headroom on L4 (22 GiB) for 4K/5K ultrawide visual+MLP activations
+            load_kwargs["max_memory"] = {0: f"{max(14, int(vram_gb) - 6)}GiB", "cpu": "48GiB"}
     else:
         load_kwargs["dtype"] = torch.bfloat16 if device == "cuda" else torch.float32
 
@@ -261,46 +262,57 @@ def run_4k_joint_crop_finalizer(
         crop_im, box = make_unmarked_joint_crop(raw_im, item["candidate_points"], pad_frac=pad_frac)
         bx1, by1, _, _ = box
         cw, ch = crop_im.size
-        crop_in = _downscale(crop_im, max_crop_edge)
+        def _run_one_crop(edge_cap: int) -> str:
+            crop_in = _downscale(crop_im, edge_cap)
+            if family == "gui_owl":
+                messages = [
+                    {"role": "system", "content": [{"type": "text", "text": GUI_OWL_SYSTEM_PROMPT}]},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "image": crop_in},
+                            {"type": "text", "text": f"Click the UI element described as: {row['instruction']}"},
+                        ],
+                    },
+                ]
+                chat_kwargs: dict[str, Any] = {}
+            else:
+                messages = [
+                    {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "image": crop_in},
+                            {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
+                        ],
+                    },
+                ]
+                chat_kwargs = {"enable_thinking": False}
+            try:
+                inputs = processor.apply_chat_template(
+                    messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt", **chat_kwargs
+                )
+            except TypeError:
+                inputs = processor.apply_chat_template(
+                    messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
+                )
+            inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
+            p_len = int(inputs["input_ids"].shape[-1])
+            with torch.inference_mode():
+                out_ids = model.generate(**inputs, max_new_tokens=48, do_sample=False)
+            return processor.decode(out_ids[0, p_len:], skip_special_tokens=True).strip()
 
-        if family == "gui_owl":
-            messages = [
-                {"role": "system", "content": [{"type": "text", "text": GUI_OWL_SYSTEM_PROMPT}]},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image", "image": crop_in},
-                        {"type": "text", "text": f"Click the UI element described as: {row['instruction']}"},
-                    ],
-                },
-            ]
-            chat_kwargs: dict[str, Any] = {}
-        else:
-            messages = [
-                {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image", "image": crop_in},
-                        {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
-                    ],
-                },
-            ]
-            chat_kwargs = {"enable_thinking": False}
-
-        try:
-            inputs = processor.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt", **chat_kwargs
-            )
-        except TypeError:
-            inputs = processor.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
-            )
-        inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
-        p_len = int(inputs["input_ids"].shape[-1])
-        with torch.inference_mode():
-            out_ids = model.generate(**inputs, max_new_tokens=48, do_sample=False)
-        gen_text = processor.decode(out_ids[0, p_len:], skip_special_tokens=True).strip()
+        gen_text = ""
+        for edge_try in (max_crop_edge, 2560, 1920):
+            try:
+                gen_text = _run_one_crop(edge_try)
+                break
+            except torch.cuda.OutOfMemoryError:
+                if device == "cuda":
+                    torch.cuda.empty_cache()
+                print(f"[HoloCascade Finalizer] OOM at {edge_try}px on {sid}; retrying lower cap...", flush=True)
+        if device == "cuda" and idx % 5 == 0:
+            torch.cuda.empty_cache()
 
         if family == "gui_owl":
             cx, cy = parse_universal_teacher_coords(gen_text, cw, ch)
