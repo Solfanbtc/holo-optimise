@@ -107,8 +107,7 @@ for TKEY in mai_ui_8b ui_venus_15_30b; do
       --teacher "$TKEY" \
       --input "${LOCAL_POOL}/train.jsonl" \
       --out "$OUT_P" \
-      --max-samples 2500 \
-      --max-image-edge 1920
+      --max-samples 2500
     rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
   fi
 done

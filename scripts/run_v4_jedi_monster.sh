@@ -94,8 +94,7 @@ for TKEY in holo4_27b indeed_ui_32b; do
       --teacher "$TKEY" \
       --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
       --out "$OUT_P" \
-      --max-samples 5000 \
-      --max-image-edge 1920
+      --max-samples 5000
     rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
   fi
 done
@@ -169,7 +168,7 @@ V4_SURG="${CKPT_ROOT}/holo4_08b_v4_jedi_surgery"
 if [ ! -f "${V4_SURG}/surgery_report.json" ]; then
   python3 -m train.weight_surgery \
     --model "$V4_FINAL" \
-    --dev-jsonl "${REPO}/data/splits/dev_confirm.jsonl" \
+    --calib-jsonl "${REPO}/data/splits/dev_confirm.jsonl" \
     --out-dir "$V4_SURG" || true
 fi
 EVAL_MODEL="$V4_FINAL"
