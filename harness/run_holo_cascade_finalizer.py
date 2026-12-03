@@ -399,7 +399,10 @@ def run_4k_joint_crop_finalizer(
                 "Switch Colab Runtime Type to A100-80GB (or L4 24GB) before running."
             )
     use_4bit = _should_use_4bit(finalizer_key, repo, True, device)
-    p1_edge_cap = min(max_crop_edge, 2560) if (device == "cuda" and vram_gb < 36.0) else max_crop_edge
+    # On L4 (22 GiB), keep 32B NF4 weights on GPU (`20GiB` -> avoids bitsandbytes CPU-offload meta-tensor bug!)
+    # and cap Pass-1 joint crop at `2048px` (still ~1:1 native on 26% joint crops, 3x lower activation peak!)
+    # while Pass-2 micro-zoom (640px) and Ring-Verifier (560px) run at 100% 1:1 native 4K pixels!
+    p1_edge_cap = min(max_crop_edge, 2048) if (device == "cuda" and vram_gb < 36.0) else max_crop_edge
 
     print(
         f"[HoloCascade Finalizer v3] repo={repo} 4bit={use_4bit} p1_cap={p1_edge_cap}px "
@@ -421,8 +424,7 @@ def run_4k_joint_crop_finalizer(
             llm_int8_enable_fp32_cpu_offload=True,
         )
         if device == "cuda" and vram_gb < 36.0:
-            # Leave >= 6 GiB headroom on L4 (22 GiB) for 4K/5K visual+MLP activations
-            load_kwargs["max_memory"] = {0: f"{max(14, int(vram_gb) - 6)}GiB", "cpu": "48GiB"}
+            load_kwargs["max_memory"] = {0: f"{max(19, int(vram_gb) - 2)}GiB", "cpu": "48GiB"}
     else:
         load_kwargs["dtype"] = torch.bfloat16 if device == "cuda" else torch.float32
 
