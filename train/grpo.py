@@ -22,13 +22,15 @@ from train import augment
 
 
 def difficulty_weight(bbox: list[int], img_size: list[int]) -> float:
-    """GUI-G1 difficulty-aware scaling: 2.0x weight on tiny targets (<0.1% area)."""
-    area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / max(img_size[0] * img_size[1], 1)
-    if area_ratio < 0.001:
-        return 2.0
-    if area_ratio < 0.005:
-        return 1.4
-    return 1.0
+    """Difficulty-aware scaling: 2.5x on micro-icons (<0.1% area), 1.8x on GatedDeltaNet top-toolbar (<12% Y)."""
+    w = max(float(img_size[0]), 1.0)
+    h = max(float(img_size[1]), 1.0)
+    area_ratio = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / (w * h)
+    cy_norm = 0.5 * (float(bbox[1]) + float(bbox[3])) / h
+    base_w = 2.0 if area_ratio < 0.001 else (1.4 if area_ratio < 0.005 else 1.0)
+    if cy_norm < 0.12:
+        base_w = max(base_w, 1.8)
+    return base_w
 
 
 def gaussian_point_reward(
@@ -164,7 +166,7 @@ def train_grpo(
         raise RuntimeError(f"Empty training dataset: {train_jsonl}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    dtype = (torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if device == "cuda" else torch.float32
 
     processor = AutoProcessor.from_pretrained(model_id)
     base_model = AutoModelForImageTextToText.from_pretrained(

@@ -424,3 +424,60 @@ def test_4k_v3_ring_verifier_crop_clustering_and_selection():
     chosen = select_verified_click(clusters, p2_xy=(305.0, 202.0), p2_log_odds=3.5, img_size=(3840, 2160))
     assert chosen["source"] == "cluster_1"
     assert abs(chosen["x"] - 305.0) < 1.0
+
+
+def test_jedi_builder_parsers_roll_augment_and_fast_adaptive_gate(tmp_path):
+    from PIL import Image
+    from strategies.fast_adaptive import should_zoom_pass2, should_zoom_pass3
+    from train.grpo import difficulty_weight
+    from train.jedi_data_builder import (
+        add_deltanet_top_bar_roll_augmentations,
+        clean_jedi_instruction,
+        extract_jedi_pairs_from_record,
+        parse_jedi_gpt_bbox,
+    )
+
+    # 1. Jedi instruction cleaner + both point & xywh bbox parsers
+    assert clean_jedi_instruction("<image>\nPlease generate the next move according to the UI screenshot and instruction.\nInstruction: Click Save") == "Click Save"
+    b_pt = parse_jedi_gpt_bbox('<tool_call>\n{"name":"computer_use","arguments":{"action":"left_click","coordinate":[1000,500]}}\n</tool_call>', 1920, 1080)
+    assert b_pt == [984, 484, 1016, 516]
+    b_kv = parse_jedi_gpt_bbox("x=100.5 y=200.0 w=40.0 h=30.0", 1920, 1080)
+    assert b_kv == [100, 200, 140, 230]
+    b_tup = parse_jedi_gpt_bbox("(877.2, 103.8, 36.4, 34.6)", 1920, 1080)
+    assert b_tup == [877, 104, 914, 138]
+
+    # Deduplication of paraphrased turns pointing to same widget
+    rec = {
+        "conversations": [
+            {"from": "human", "value": "<image>\nClick hamburger menu"},
+            {"from": "gpt", "value": "(877.0, 103.0, 36.0, 34.0)"},
+            {"from": "human", "value": "Describe hamburger menu"},
+            {"from": "gpt", "value": "(878.0, 104.0, 36.0, 34.0)"},
+            {"from": "human", "value": "Click power button"},
+            {"from": "gpt", "value": "1249.0,0.0,24.0,27.0"},
+        ]
+    }
+    pairs = extract_jedi_pairs_from_record(rec, 1920, 1080, max_per_image=3)
+    assert len(pairs) == 2
+
+    # 2. Top-bar cyclic roll augmentation moves top-bar bbox cleanly to bottom (>78% height)
+    im_p = tmp_path / "top.png"
+    Image.new("RGB", (1920, 1080), (40, 40, 40)).save(im_p)
+    rolled = add_deltanet_top_bar_roll_augmentations(
+        [{"id": "s1", "source": "jedi", "image_path": str(im_p), "img_size": [1920, 1080], "bbox": [500, 20, 540, 50]}],
+        tmp_path,
+        roll_prob=1.0,
+    )
+    assert len(rolled) == 1 and rolled[0]["bbox"][1] > 0.78 * 1080
+
+    # 3. Fast-Adaptive Gate: fast 1-pass exit on confident mid-screen, zoom on top-bar / 4K / uncertain
+    assert should_zoom_pass2(-0.06, 800, 500, (1920, 1080)) is False  # Instant 1-pass exit (~130ms)!
+    assert should_zoom_pass2(-0.06, 800, 60, (1920, 1080)) is True    # Top-bar requires stricter -0.04!
+    assert should_zoom_pass2(-0.07, 1500, 900, (3840, 2160)) is True  # 4K requires stricter -0.05!
+    assert should_zoom_pass3(0.50, -0.30, (1920, 1080)) is False      # ScaleDiag: never 0.25x on <2200px!
+    assert should_zoom_pass3(0.50, -0.30, (3840, 2160)) is True       # Unconverged 4K triggers Pass 3!
+    assert should_zoom_pass3(0.85, -0.05, (3840, 2160)) is False      # Converged 4K skips Pass 3!
+
+    # 4. GRPO difficulty weighting boosts top-toolbar & micro-icons
+    assert difficulty_weight([500, 20, 560, 60], [1920, 1080]) >= 1.8
+    assert difficulty_weight([500, 500, 520, 520], [1920, 1080]) >= 2.0

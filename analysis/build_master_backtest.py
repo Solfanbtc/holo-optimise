@@ -164,6 +164,9 @@ def run_master_backtest(drive_root: Path, out_dir: Path) -> dict[str, Any]:
                 "full_sspro_router_2spec_v2_base",
                 "hcard_screenspot_pro_v3_super_1pass",
                 "hcard_screenspot_pro_v3_super_qk75_full",
+                "hcard_screenspot_pro_v4_jedi_1pass",
+                "hcard_screenspot_pro_v4_jedi_fast_adaptive",
+                "hcard_screenspot_pro_v4_jedi_full_zc",
             ],
         ),
         "osworld_g_full": (
@@ -174,6 +177,9 @@ def run_master_backtest(drive_root: Path, out_dir: Path) -> dict[str, Any]:
                 "full_oswg_v2opd27_qk75_zc",
                 "hcard_osworld_g_v3_super_1pass",
                 "hcard_osworld_g_v3_super_qk75_full",
+                "hcard_osworld_g_v4_jedi_1pass",
+                "hcard_osworld_g_v4_jedi_fast_adaptive",
+                "hcard_osworld_g_v4_jedi_full_zc",
             ],
         ),
         "screenspot_v2": (
@@ -184,6 +190,9 @@ def run_master_backtest(drive_root: Path, out_dir: Path) -> dict[str, Any]:
                 "devconfirm_ultra_v2_qk85_1pass",
                 "hcard_screenspot_v2_full_v3_super_1pass",
                 "hcard_screenspot_v2_full_v3_super_qk75_full",
+                "hcard_screenspot_v2_full_v4_jedi_1pass",
+                "hcard_screenspot_v2_full_v4_jedi_fast_adaptive",
+                "hcard_screenspot_v2_full_v4_jedi_full_zc",
             ],
         ),
         "screenspot_pro_seed42": (

@@ -38,6 +38,7 @@ from strategies.ocr_contour_snap import (
     snap_to_ocr_text,
 )
 from strategies.deltanet_scan_reversal import roll_for_deltanet_recency
+from strategies.fast_adaptive import should_zoom_pass2, should_zoom_pass3
 from strategies.soft_digit_decoding import refine_digit_run_expected_value
 from strategies.toolbar_carving import CarvingMap, carve_for_toolbars
 from strategies.reground_arbiter import (
@@ -589,6 +590,7 @@ def run_fast_eval(
                                 raws[i] = f"{raws[i]} | MODE2_WIN"
 
             if mode in {
+                "fast_adaptive",
                 "recursive_zoom",
                 "recursive_zoom_verified",
                 "recursive_zoom_tournament",
@@ -602,24 +604,24 @@ def run_fast_eval(
                 staged_cands: list[list[tuple[float, float, int]]] = [
                     [(x, y, 0)] if (x is not None and y is not None) else [] for x, y in p1_xy
                 ]
-                # Pass 2: 0.50x crop upscaled 2.0x.
-                # In `zoom_consistency_quad`, skip tight zoom on ultra-confident Pass 1 clicks (`lp1 >= -0.04`)
-                # to preserve large panels (>1% screen area) where 0.25x zoom loses global context (-20 pts)!
+                # Pass 2: 0.50x crop upscaled 2.0x (or 0.42x in fast_adaptive only on uncertain/top-bar/4K screens!).
                 p2_indices = [
                     i for i, (x, y) in enumerate(p1_xy)
                     if x is not None and y is not None and (
                         (mode == "zoom_consistency")
+                        or (mode == "fast_adaptive" and should_zoom_pass2(lp1[i], x, y, images[i].size, tau_fast=p1_threshold))
                         or (mode == "zoom_consistency_quad" and lp1[i] < -0.04)
-                        or (mode not in {"zoom_consistency", "zoom_consistency_quad"} and lp1[i] < p1_threshold)
+                        or (mode not in {"zoom_consistency", "zoom_consistency_quad", "fast_adaptive"} and lp1[i] < p1_threshold)
                     )
                 ]
                 for i in range(len(batch_rows)):
-                    if mode == "zoom_consistency_quad" and p1_xy[i][0] is not None and lp1[i] >= -0.04:
+                    if mode in {"zoom_consistency_quad", "fast_adaptive"} and i not in p2_indices and p1_xy[i][0] is not None:
                         zc_12_list[i] = 1.0
                         zc_23_list[i] = 1.0
                 p2_crops, p2_boxes, p2_dims, p2_instrs = [], [], [], []
+                p2_scale = 0.42 if mode == "fast_adaptive" else 0.50
                 for i in p2_indices:
-                    up, box, cw, ch = _make_upscaled_crop(images[i], p1_xy[i][0], p1_xy[i][1], 0.50, 2.0)
+                    up, box, cw, ch = _make_upscaled_crop(images[i], p1_xy[i][0], p1_xy[i][1], p2_scale, 2.0)
                     p2_crops.append(up)
                     p2_boxes.append(box)
                     p2_dims.append((cw, ch))
@@ -662,7 +664,10 @@ def run_fast_eval(
                             else:
                                 # Early stop if Pass 2 is already confident OR converged tightly with Pass 1!
                                 converged = math.hypot(fx - p1_xy[i][0], fy - p1_xy[i][1]) <= 0.012 * diag
-                                if mode in {"zoom_consistency", "zoom_consistency_quad"}:
+                                if mode == "fast_adaptive":
+                                    if should_zoom_pass3(zc12, lp2[k], images[i].size, tau_p3=p2_threshold):
+                                        p3_indices.append(i)
+                                elif mode in {"zoom_consistency", "zoom_consistency_quad"}:
                                     if not (zc12 >= 0.96 and lp2[k] >= -0.06):
                                         p3_indices.append(i)
                                 elif not converged and lp2[k] < p2_threshold:
@@ -1123,6 +1128,7 @@ def main(argv: list[str] | None = None) -> int:
         "--mode",
         choices=[
             "baseline",
+            "fast_adaptive",
             "recursive_zoom",
             "recursive_zoom_verified",
             "recursive_zoom_tournament",
