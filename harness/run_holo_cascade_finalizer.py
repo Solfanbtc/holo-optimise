@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from harness import data, metrics
 from strategies.holo_cascade import (
@@ -157,11 +157,176 @@ def collect_disagreement_cases(
         dec["id"] = sid
         dec["domain_category"] = cat
         dec["candidate_points"] = crop_pts
+        valid_meta = [
+            {
+                "name": e.name,
+                "family": e.family,
+                "x": float(e.x),
+                "y": float(e.y),
+                "prior": float(e.prior_weight),
+                "zc": float(e.zc),
+            }
+            for e in valid
+            if e.x is not None and e.y is not None
+        ]
         decisions.append(dec)
         if needs_fin and len(crop_pts) >= 2:
-            hard_cases.append({"row": r, "decision": dec, "candidate_points": crop_pts})
+            hard_cases.append(
+                {
+                    "row": r,
+                    "decision": dec,
+                    "candidate_points": crop_pts,
+                    "expert_predictions": valid_meta,
+                }
+            )
 
     return decisions, hard_cases
+
+
+def cluster_candidate_experts(
+    expert_preds: list[dict[str, Any]],
+    img_size: tuple[int, int],
+    *,
+    radius_frac: float = 0.035,
+    max_clusters: int = 3,
+) -> list[dict[str, Any]]:
+    """Group expert clicks into spatial clusters sorted by prior-weighted cross-family support."""
+    w, h = max(float(img_size[0]), 1.0), max(float(img_size[1]), 1.0)
+    clusters: list[list[dict[str, Any]]] = []
+    for ep in sorted(expert_preds, key=lambda d: float(d.get("prior", 0.75)), reverse=True):
+        px, py = float(ep["x"]), float(ep["y"])
+        placed = False
+        for cl in clusters:
+            sw = sum(float(m.get("prior", 0.75)) for m in cl)
+            cx = sum(float(m["x"]) * float(m.get("prior", 0.75)) for m in cl) / max(sw, 1e-6)
+            cy = sum(float(m["y"]) * float(m.get("prior", 0.75)) for m in cl) / max(sw, 1e-6)
+            if math.hypot((px - cx) / w, (py - cy) / h) <= radius_frac:
+                cl.append(ep)
+                placed = True
+                break
+        if not placed:
+            clusters.append([ep])
+
+    out: list[dict[str, Any]] = []
+    for cl in clusters:
+        sw = sum(float(m.get("prior", 0.75)) for m in cl)
+        cx = sum(float(m["x"]) * float(m.get("prior", 0.75)) for m in cl) / max(sw, 1e-6)
+        cy = sum(float(m["y"]) * float(m.get("prior", 0.75)) for m in cl) / max(sw, 1e-6)
+        fams = sorted({str(m.get("family", "")) for m in cl})
+        out.append(
+            {
+                "x": round(cx, 2),
+                "y": round(cy, 2),
+                "support_weight": round(sw, 4),
+                "n_votes": len(cl),
+                "n_families": len(fams),
+                "members": [str(m["name"]) for m in cl],
+            }
+        )
+    out.sort(key=lambda c: float(c["support_weight"]) * (1.0 + 0.18 * (int(c["n_families"]) - 1)), reverse=True)
+    return out[:max_clusters]
+
+
+def make_micro_crop(
+    raw_im: Image.Image,
+    cx: float,
+    cy: float,
+    *,
+    crop_size: int = 640,
+) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """Extract an unmarked 1:1 native-pixel square crop centered on (cx, cy), clamped to screen bounds."""
+    w, h = raw_im.size
+    side_w = min(crop_size, w)
+    side_h = min(crop_size, h)
+    x1 = int(round(cx - side_w / 2.0))
+    y1 = int(round(cy - side_h / 2.0))
+    x1 = max(0, min(w - side_w, x1))
+    y1 = max(0, min(h - side_h, y1))
+    box = (x1, y1, x1 + side_w, y1 + side_h)
+    return raw_im.crop(box), box
+
+
+def make_ring_verification_crop(
+    raw_im: Image.Image,
+    cx: float,
+    cy: float,
+    *,
+    crop_size: int = 560,
+    ring_radius: int = 18,
+) -> Image.Image:
+    """Extract a 1:1 native-pixel crop with a hollow high-contrast red ring around (cx, cy).
+
+    The center inside `ring_radius` is untouched so tiny icons/text are never occluded.
+    """
+    crop, (x1, y1, _, _) = make_micro_crop(raw_im, cx, cy, crop_size=crop_size)
+    im_out = crop.copy()
+    lx = float(cx) - float(x1)
+    ly = float(cy) - float(y1)
+    draw = ImageDraw.Draw(im_out)
+    r_outer = ring_radius + 2
+    draw.ellipse((lx - r_outer, ly - r_outer, lx + r_outer, ly + r_outer), outline=(255, 255, 255), width=2)
+    draw.ellipse((lx - ring_radius, ly - ring_radius, lx + ring_radius, ly + ring_radius), outline=(235, 35, 35), width=2)
+    return im_out
+
+
+def select_verified_click(
+    clusters: list[dict[str, Any]],
+    p2_xy: tuple[float, float] | None,
+    p2_log_odds: float | None,
+    img_size: tuple[int, int],
+    *,
+    verifier_weight: float = 0.75,
+    p2_prior_weight: float = 1.10,
+    merge_radius_frac: float = 0.035,
+) -> dict[str, Any]:
+    """Fuse candidate-cluster prior support + 1:1 4K Ring-Verifier log-odds + 2-pass 4K micro-zoom."""
+    w, h = max(float(img_size[0]), 1.0), max(float(img_size[1]), 1.0)
+    scored: list[dict[str, Any]] = []
+    p2_matched_cluster = False
+
+    for idx, cl in enumerate(clusters):
+        cx, cy = float(cl["x"]), float(cl["y"])
+        sw = float(cl.get("support_weight", 0.8))
+        nf = int(cl.get("n_families", 1))
+        lo = float(cl.get("log_odds", 0.0))
+        prior_term = math.log(max(sw, 0.1)) + 0.25 * max(nf - 1, 0)
+        # If the fresh 4K 2-pass click agrees with this cluster, reward it with 4K agreement & refine to 4K point!
+        use_x, use_y = cx, cy
+        bonus = 0.0
+        if p2_xy is not None and math.hypot((p2_xy[0] - cx) / w, (p2_xy[1] - cy) / h) <= merge_radius_frac:
+            p2_matched_cluster = True
+            bonus = 0.45
+            if p2_log_odds is not None and p2_log_odds > lo:
+                lo = 0.5 * (lo + float(p2_log_odds))
+                use_x, use_y = float(p2_xy[0]), float(p2_xy[1])
+        total = prior_term + bonus + verifier_weight * lo
+        scored.append(
+            {
+                "source": f"cluster_{idx}",
+                "x": use_x,
+                "y": use_y,
+                "score": round(total, 4),
+                "log_odds": round(lo, 4),
+            }
+        )
+
+    if p2_xy is not None and not p2_matched_cluster:
+        lo2 = float(p2_log_odds) if p2_log_odds is not None else 0.0
+        total2 = math.log(max(p2_prior_weight, 0.1)) + verifier_weight * lo2
+        scored.append(
+            {
+                "source": "fresh_4k_2pass",
+                "x": float(p2_xy[0]),
+                "y": float(p2_xy[1]),
+                "score": round(total2, 4),
+                "log_odds": round(lo2, 4),
+            }
+        )
+
+    if not scored:
+        return {"source": "none", "x": None, "y": None, "score": -1e9, "log_odds": 0.0}
+    scored.sort(key=lambda d: float(d["score"]), reverse=True)
+    return scored[0]
 
 
 def run_4k_joint_crop_finalizer(
@@ -171,8 +336,16 @@ def run_4k_joint_crop_finalizer(
     max_crop_edge: int = 3840,
     pad_frac: float = 0.14,
     checkpoint_jsonl: Path | None = None,
+    reuse_p1_jsonl: Path | None = None,
+    two_pass_micro: bool = True,
+    ring_verify: bool = True,
+    verifier_weight: float = 0.75,
 ) -> dict[str, tuple[float, float]]:
-    """Run native-4K Unmarked Joint-Crop Finalizer ONLY on unresolved disagreements, with 25-row auto-resume."""
+    """Run native-4K v3 Finalizer (Joint-Crop Pass-1 + 1:1 640px Micro-Zoom Pass-2 + 1:1 Ring Verifier).
+
+    Auto-checkpoints every 10 rows to `checkpoint_jsonl` with full rich scores (`clusters`, `p1`, `p2`,
+    `log_odds`) for instant resume and dual-family Meta-Arbiter fusion.
+    """
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -198,6 +371,16 @@ def run_4k_joint_crop_finalizer(
             flush=True,
         )
 
+    # Optionally reuse previously computed Pass-1 4K clicks (e.g. from v2 partial_finalizer.jsonl)
+    p1_cache: dict[str, tuple[float, float]] = {}
+    if reuse_p1_jsonl is not None and reuse_p1_jsonl.exists() and reuse_p1_jsonl.stat().st_size > 0:
+        for rec in data.load_jsonl(reuse_p1_jsonl):
+            px = rec.get("fin_p1_x", rec.get("fin_x"))
+            py = rec.get("fin_p1_y", rec.get("fin_y"))
+            if px is not None and py is not None:
+                p1_cache[str(rec["id"])] = (float(px), float(py))
+        print(f"[HoloCascade Finalizer] Loaded {len(p1_cache)} reusable Pass-1 4K clicks from {reuse_p1_jsonl.name}.", flush=True)
+
     pending = [item for item in hard_cases if str(item["row"]["id"]) not in done_ids]
     if not pending:
         return resolved
@@ -206,6 +389,7 @@ def run_4k_joint_crop_finalizer(
     repo = meta["repo"]
     family = meta["family"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    vram_gb = 0.0
     if device == "cuda":
         vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
         is_big = any(t in f"{finalizer_key} {repo}".lower() for t in ("27b", "30b", "32b", "35b"))
@@ -215,10 +399,11 @@ def run_4k_joint_crop_finalizer(
                 "Switch Colab Runtime Type to A100-80GB (or L4 24GB) before running."
             )
     use_4bit = _should_use_4bit(finalizer_key, repo, True, device)
+    p1_edge_cap = min(max_crop_edge, 2560) if (device == "cuda" and vram_gb < 36.0) else max_crop_edge
 
     print(
-        f"[HoloCascade Finalizer] Running 4K Unmarked Joint-Crop Finalizer ({repo}, 4bit={use_4bit}) "
-        f"on {len(pending)} pending / {len(hard_cases)} total hard disagreements...",
+        f"[HoloCascade Finalizer v3] repo={repo} 4bit={use_4bit} p1_cap={p1_edge_cap}px "
+        f"two_pass_micro={two_pass_micro} ring_verify={ring_verify} pending={len(pending)}/{len(hard_cases)}",
         flush=True,
     )
     processor = AutoProcessor.from_pretrained(repo)
@@ -236,13 +421,79 @@ def run_4k_joint_crop_finalizer(
             llm_int8_enable_fp32_cpu_offload=True,
         )
         if device == "cuda" and vram_gb < 36.0:
-            # Leave >= 6 GiB headroom on L4 (22 GiB) for 4K/5K ultrawide visual+MLP activations
+            # Leave >= 6 GiB headroom on L4 (22 GiB) for 4K/5K visual+MLP activations
             load_kwargs["max_memory"] = {0: f"{max(14, int(vram_gb) - 6)}GiB", "cpu": "48GiB"}
     else:
         load_kwargs["dtype"] = torch.bfloat16 if device == "cuda" else torch.float32
 
     model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
     model.eval()
+
+    # Precompute Yes / No token IDs once for calibrated 1-token Ring Verification log-odds
+    tok = processor.tokenizer
+    yes_ids = sorted({ids[0] for s in ("Yes", "yes", " Yes", " yes", "YES") if (ids := tok.encode(s, add_special_tokens=False))})
+    no_ids = sorted({ids[0] for s in ("No", "no", " No", " no", "NO") if (ids := tok.encode(s, add_special_tokens=False))})
+
+    def _apply_chat(messages: list[dict[str, Any]], enable_thinking_off: bool) -> dict[str, Any]:
+        kw = {"enable_thinking": False} if enable_thinking_off else {}
+        try:
+            inp = processor.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt", **kw
+            )
+        except TypeError:
+            inp = processor.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
+            )
+        return {k: v.to(device) if hasattr(v, "to") else v for k, v in inp.items()}
+
+    def _ground_crop(im_in: Image.Image, instruction: str) -> tuple[float | None, float | None]:
+        cw, ch = im_in.size
+        if family == "gui_owl":
+            msgs = [
+                {"role": "system", "content": [{"type": "text", "text": GUI_OWL_SYSTEM_PROMPT}]},
+                {"role": "user", "content": [{"type": "image", "image": im_in}, {"type": "text", "text": f"Click the UI element described as: {instruction}"}]},
+            ]
+            think_off = False
+        else:
+            msgs = [
+                {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
+                {"role": "user", "content": [{"type": "image", "image": im_in}, {"type": "text", "text": f"Locate the UI element for: {instruction}"}]},
+            ]
+            think_off = True
+        inp = _apply_chat(msgs, think_off)
+        p_len = int(inp["input_ids"].shape[-1])
+        with torch.inference_mode():
+            out_ids = model.generate(**inp, max_new_tokens=48, do_sample=False)
+        gen_text = processor.decode(out_ids[0, p_len:], skip_special_tokens=True).strip()
+        if family == "gui_owl":
+            return parse_universal_teacher_coords(gen_text, cw, ch)
+        cx, cy = parse_coordinates(gen_text, cw, ch)
+        if cx is None or cy is None:
+            cx, cy = parse_universal_teacher_coords(gen_text, cw, ch)
+        return cx, cy
+
+    def _score_ring_log_odds(ring_im: Image.Image, instruction: str) -> float:
+        if not yes_ids or not no_ids:
+            return 0.0
+        prompt = (
+            "Look carefully inside the red circle in this zoomed-in UI screenshot. "
+            f"Is the UI element inside the red circle the exact target for: '{instruction}'? "
+            "Answer with a single word: Yes or No."
+        )
+        msgs = [{"role": "user", "content": [{"type": "image", "image": ring_im}, {"type": "text", "text": prompt}]}]
+        inp = _apply_chat(msgs, family != "gui_owl")
+        with torch.inference_mode():
+            gen = model.generate(
+                **inp,
+                max_new_tokens=1,
+                do_sample=False,
+                output_scores=True,
+                return_dict_in_generate=True,
+            )
+        logits = gen.scores[0][0].float()
+        y_lse = float(torch.logsumexp(logits[yes_ids], dim=0).item())
+        n_lse = float(torch.logsumexp(logits[no_ids], dim=0).item())
+        return round(max(-12.0, min(12.0, y_lse - n_lse)), 4)
 
     ckpt_rows: list[dict[str, Any]] = []
     if checkpoint_jsonl is not None and checkpoint_jsonl.exists() and checkpoint_jsonl.stat().st_size > 0:
@@ -251,6 +502,7 @@ def run_4k_joint_crop_finalizer(
     for idx, item in enumerate(pending, 1):
         row = item["row"]
         sid = str(row["id"])
+        inst = str(row["instruction"])
         img_p = Path(row["image_path"])
         if not img_p.exists():
             img_p = data.REPO / img_p
@@ -259,81 +511,99 @@ def run_4k_joint_crop_finalizer(
             continue
         with Image.open(img_p) as im:
             raw_im = im.convert("RGB")
-        crop_im, box = make_unmarked_joint_crop(raw_im, item["candidate_points"], pad_frac=pad_frac)
-        bx1, by1, _, _ = box
-        cw, ch = crop_im.size
-        def _run_one_crop(edge_cap: int) -> str:
-            crop_in = _downscale(crop_im, edge_cap)
-            if family == "gui_owl":
-                messages = [
-                    {"role": "system", "content": [{"type": "text", "text": GUI_OWL_SYSTEM_PROMPT}]},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "image": crop_in},
-                            {"type": "text", "text": f"Click the UI element described as: {row['instruction']}"},
-                        ],
-                    },
-                ]
-                chat_kwargs: dict[str, Any] = {}
-            else:
-                messages = [
-                    {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "image": crop_in},
-                            {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
-                        ],
-                    },
-                ]
-                chat_kwargs = {"enable_thinking": False}
-            try:
-                inputs = processor.apply_chat_template(
-                    messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt", **chat_kwargs
-                )
-            except TypeError:
-                inputs = processor.apply_chat_template(
-                    messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
-                )
-            inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
-            p_len = int(inputs["input_ids"].shape[-1])
-            with torch.inference_mode():
-                out_ids = model.generate(**inputs, max_new_tokens=48, do_sample=False)
-            return processor.decode(out_ids[0, p_len:], skip_special_tokens=True).strip()
+        img_size = raw_im.size
 
-        gen_text = ""
-        for edge_try in (max_crop_edge, 2560, 1920):
+        # Stage A: 4K Pass-1 Joint Crop (reused from cache when available!)
+        p1_xy: tuple[float, float] | None = p1_cache.get(sid)
+        if p1_xy is None:
+            crop_im, box = make_unmarked_joint_crop(raw_im, item["candidate_points"], pad_frac=pad_frac)
+            bx1, by1, _, _ = box
+            cw, ch = crop_im.size
+            for edge_try in (p1_edge_cap, 1920, 1440):
+                try:
+                    c_in = _downscale(crop_im, edge_try)
+                    cx, cy = _ground_crop(c_in, inst)
+                    if cx is not None and cy is not None:
+                        # Scale from c_in coords back to crop_im coords cleanly
+                        sx = cw / max(float(c_in.size[0]), 1.0)
+                        sy = ch / max(float(c_in.size[1]), 1.0)
+                        p1_xy = (float(bx1) + float(cx) * sx, float(by1) + float(cy) * sy)
+                    break
+                except torch.cuda.OutOfMemoryError:
+                    if device == "cuda":
+                        torch.cuda.empty_cache()
+                    print(f"[HoloCascade Finalizer v3] OOM at {edge_try}px on {sid}; retrying lower cap...", flush=True)
+
+        # Stage B: 1:1 Native-4K Pass-2 Micro-Zoom (640x640) centered on Pass-1 click!
+        p2_xy: tuple[float, float] | None = p1_xy
+        if two_pass_micro and p1_xy is not None:
             try:
-                gen_text = _run_one_crop(edge_try)
-                break
+                micro_im, (mx1, my1, _, _) = make_micro_crop(raw_im, p1_xy[0], p1_xy[1], crop_size=640)
+                mcx, mcy = _ground_crop(micro_im, inst)
+                if mcx is not None and mcy is not None:
+                    p2_xy = (float(mx1) + float(mcx), float(my1) + float(mcy))
             except torch.cuda.OutOfMemoryError:
                 if device == "cuda":
                     torch.cuda.empty_cache()
-                print(f"[HoloCascade Finalizer] OOM at {edge_try}px on {sid}; retrying lower cap...", flush=True)
+
+        # Stage C: 1:1 Native-4K Hollow-Ring Verifier on top-3 candidate clusters + fresh Pass-2 click!
+        clusters = cluster_candidate_experts(item.get("expert_predictions") or [], img_size, radius_frac=0.035, max_clusters=3)
+        p2_log_odds: float | None = None
+        if ring_verify:
+            for cl in clusters:
+                try:
+                    rim = make_ring_verification_crop(raw_im, cl["x"], cl["y"], crop_size=560, ring_radius=18)
+                    lo = _score_ring_log_odds(rim, inst)
+                except torch.cuda.OutOfMemoryError:
+                    if device == "cuda":
+                        torch.cuda.empty_cache()
+                    lo = 0.0
+                cl["log_odds"] = lo
+                cl["p_yes"] = round(1.0 / (1.0 + math.exp(-lo)), 4)
+            if p2_xy is not None:
+                try:
+                    rim2 = make_ring_verification_crop(raw_im, p2_xy[0], p2_xy[1], crop_size=560, ring_radius=18)
+                    p2_log_odds = _score_ring_log_odds(rim2, inst)
+                except torch.cuda.OutOfMemoryError:
+                    if device == "cuda":
+                        torch.cuda.empty_cache()
+                    p2_log_odds = 0.0
+
+        # Stage D: Calibrated selection combining prior support + 1:1 4K Ring Verifier + 2-Pass Micro-Zoom!
+        if ring_verify and clusters:
+            best = select_verified_click(clusters, p2_xy, p2_log_odds, img_size, verifier_weight=verifier_weight)
+            fx, fy = best["x"], best["y"]
+            sel_src = best["source"]
+        else:
+            fx, fy = (p2_xy[0], p2_xy[1]) if p2_xy is not None else (None, None)
+            sel_src = "fresh_4k_2pass" if two_pass_micro else "fresh_4k_1pass"
+
+        if fx is not None and fy is not None:
+            resolved[sid] = (float(fx), float(fy))
+        ckpt_rows.append(
+            {
+                "id": sid,
+                "fin_x": round(float(fx), 2) if fx is not None else None,
+                "fin_y": round(float(fy), 2) if fy is not None else None,
+                "selected_source": sel_src,
+                "fin_p1_x": round(float(p1_xy[0]), 2) if p1_xy is not None else None,
+                "fin_p1_y": round(float(p1_xy[1]), 2) if p1_xy is not None else None,
+                "fin_p2_x": round(float(p2_xy[0]), 2) if p2_xy is not None else None,
+                "fin_p2_y": round(float(p2_xy[1]), 2) if p2_xy is not None else None,
+                "fin_p2_log_odds": p2_log_odds,
+                "clusters": clusters,
+            }
+        )
+
         if device == "cuda" and idx % 5 == 0:
             torch.cuda.empty_cache()
 
-        if family == "gui_owl":
-            cx, cy = parse_universal_teacher_coords(gen_text, cw, ch)
-        else:
-            cx, cy = parse_coordinates(gen_text, cw, ch)
-            if cx is None or cy is None:
-                cx, cy = parse_universal_teacher_coords(gen_text, cw, ch)
-
-        if cx is not None and cy is not None:
-            fx, fy = float(bx1) + float(cx), float(by1) + float(cy)
-            resolved[sid] = (fx, fy)
-            ckpt_rows.append({"id": sid, "fin_x": fx, "fin_y": fy})
-        else:
-            ckpt_rows.append({"id": sid, "fin_x": None, "fin_y": None})
-
-        if idx % 25 == 0 or idx == len(pending):
+        if idx % 10 == 0 or idx == len(pending):
             if checkpoint_jsonl is not None:
                 checkpoint_jsonl.parent.mkdir(parents=True, exist_ok=True)
                 data.write_jsonl(checkpoint_jsonl, ckpt_rows)
             print(
-                f"[HoloCascade Finalizer] {len(ckpt_rows)}/{len(hard_cases)} processed ({len(resolved)} parsed)",
+                f"[HoloCascade Finalizer v3] {len(ckpt_rows)}/{len(hard_cases)} processed ({len(resolved)} resolved)",
                 flush=True,
             )
 
@@ -359,6 +629,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kde-sigma", type=float, default=0.015)
     parser.add_argument("--tau-fast", type=float, default=0.90)
     parser.add_argument("--agree-radius", type=float, default=0.035)
+    parser.add_argument("--reuse-p1-jsonl", type=Path, default=None, help="Optional cached Pass-1 4K clicks to reuse")
+    parser.add_argument("--no-two-pass-micro", action="store_true", help="Disable Pass-2 640px 1:1 micro-zoom")
+    parser.add_argument("--no-ring-verify", action="store_true", help="Disable 1:1 hollow-ring Yes/No verifier")
+    parser.add_argument("--verifier-weight", type=float, default=0.75)
     parser.add_argument("--out-dir", type=Path, required=True)
     args = parser.parse_args(argv)
 
@@ -389,6 +663,10 @@ def main(argv: list[str] | None = None) -> int:
             hard_cases,
             finalizer_key=args.finalizer,
             checkpoint_jsonl=args.out_dir / "partial_finalizer.jsonl",
+            reuse_p1_jsonl=args.reuse_p1_jsonl,
+            two_pass_micro=not args.no_two_pass_micro,
+            ring_verify=not args.no_ring_verify,
+            verifier_weight=args.verifier_weight,
         )
 
     # Apply finalizer overrides and compute final leaderboard-ready metrics

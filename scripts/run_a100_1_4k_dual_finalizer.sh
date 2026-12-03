@@ -55,10 +55,14 @@ EXPERTS=(
   --expert "holo_08b:qwen35=${DRIVE}/full_sspro_v2opd27_qk75_zc/predictions.jsonl"
 )
 
-# 1A: Indeed-UI-32B (Qwen3-VL) Native 4K (3840px) Finalizer on all 409 disagreements
-OUT_IND="${DRIVE}/holo_cascade_5way_4k_indeed_v2"
+# 1A: Indeed-UI-32B (Qwen3-VL) v3 4K Finalizer: 1:1 640px Micro-Zoom + 1:1 Hollow-Ring Verifier
+#     (reuses all 150 already-computed Pass-1 clicks from v2, 10-row auto-resume, L4 6GiB headroom!)
+OUT_IND="${DRIVE}/holo_cascade_5way_4k_indeed_v3"
+V2_P1="${DRIVE}/holo_cascade_5way_4k_indeed_v2/partial_finalizer.jsonl"
+REUSE_ARGS=()
+[ -f "$V2_P1" ] && REUSE_ARGS=(--reuse-p1-jsonl "$V2_P1")
 if [ ! -f "${OUT_IND}/report.json" ]; then
-  echo "[A100-1] 1A. Running Indeed-UI-32B 4K Finalizer (any_top3_disagree, 409 cases, 25-row auto-resume)..."
+  echo "[A100-1] 1A. Running Indeed-UI-32B v3 4K Ring-Verifier + 2-Pass Micro-Zoom (409 cases, 10-row auto-resume)..."
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
   python3 -m harness.run_holo_cascade_finalizer \
     --split-jsonl "${REPO}/data/splits/test/screenspot_pro.jsonl" \
@@ -67,14 +71,15 @@ if [ ! -f "${OUT_IND}/report.json" ]; then
     --trigger-mode any_top3_disagree \
     --kde-sigma 0.015 \
     --agree-radius 0.035 \
+    "${REUSE_ARGS[@]}" \
     --out-dir "$OUT_IND"
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
 fi
 
-# 1B: Holo4-27B (Qwen3.5) Orthogonal Native 4K (3840px) Finalizer on the same 409 disagreements
-OUT_H27="${DRIVE}/holo_cascade_5way_4k_holo27_v2"
+# 1B: Holo4-27B (Qwen3.5) Orthogonal v3 4K Ring-Verifier + 2-Pass Micro-Zoom on the same 409 disagreements
+OUT_H27="${DRIVE}/holo_cascade_5way_4k_holo27_v3"
 if [ ! -f "${OUT_H27}/report.json" ]; then
-  echo "[A100-1] 1B. Running Holo4-27B Orthogonal 4K Finalizer (any_top3_disagree, 409 cases, 25-row auto-resume)..."
+  echo "[A100-1] 1B. Running Holo4-27B Orthogonal v3 4K Ring-Verifier + 2-Pass Micro-Zoom (409 cases, 10-row auto-resume)..."
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
   python3 -m harness.run_holo_cascade_finalizer \
     --split-jsonl "${REPO}/data/splits/test/screenspot_pro.jsonl" \

@@ -386,3 +386,41 @@ def test_master_backtest_stats_and_deltanet_audit():
     by_band = {r["band"]: r for r in audit}
     assert by_band["top_bar [0-12%]"]["m1"] == 0.0
     assert by_band["mid [35-70%]"]["m1"] == 1.0
+
+
+def test_4k_v3_ring_verifier_crop_clustering_and_selection():
+    from PIL import Image
+    from harness.run_holo_cascade_finalizer import (
+        cluster_candidate_experts,
+        make_ring_verification_crop,
+        select_verified_click,
+    )
+
+    # 1. Clustering collapses nearby clicks into prior-weighted centroid while separating distinct hypotheses
+    clusters = cluster_candidate_experts(
+        [
+            {"name": "indeed_ui_32b", "family": "qwen3_vl", "x": 1000, "y": 500, "prior": 0.85},
+            {"name": "gui_owl_32b", "family": "qwen3_vl", "x": 1010, "y": 505, "prior": 0.84},
+            {"name": "holo4_27b", "family": "qwen35", "x": 300, "y": 200, "prior": 0.80},
+        ],
+        (3840, 2160),
+    )
+    assert len(clusters) == 2
+    assert clusters[0]["n_votes"] == 2 and clusters[1]["n_votes"] == 1
+
+    # 2. Hollow ring crop preserves exact center pixel untouched (zero icon occlusion!)
+    im = Image.new("RGB", (3840, 2160), (20, 40, 60))
+    im.putpixel((300, 200), (10, 240, 10))
+    ring_im = make_ring_verification_crop(im, 300.0, 200.0, crop_size=560, ring_radius=18)
+    assert ring_im.size == (560, 560)
+    # x1 = 300 - 280 = 20, y1 = max(0, 200 - 280) = 0 -> local center is (280, 200)
+    assert ring_im.getpixel((280, 200)) == (10, 240, 10)
+    # Red ring pixel at (280 + 18, 200) is bright red!
+    assert ring_im.getpixel((298, 200))[0] > 200
+
+    # 3. Calibrated log-odds rescues minority cluster when 1:1 4K verifier strongly confirms it
+    clusters[0]["log_odds"] = -2.5  # majority cluster wrong
+    clusters[1]["log_odds"] = +3.2  # minority cluster confirmed in 1:1 4K!
+    chosen = select_verified_click(clusters, p2_xy=(305.0, 202.0), p2_log_odds=3.5, img_size=(3840, 2160))
+    assert chosen["source"] == "cluster_1"
+    assert abs(chosen["x"] - 305.0) < 1.0

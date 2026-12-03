@@ -326,7 +326,12 @@ def run_master_backtest(drive_root: Path, out_dir: Path) -> dict[str, Any]:
 
         # Optional live 4K Finalizer fusion if completed on Drive!
         finalizer_reports: dict[str, Any] = {}
-        for fin_name in ("holo_cascade_5way_4k_indeed_v2", "holo_cascade_5way_4k_holo27_v2"):
+        for fin_name in (
+            "holo_cascade_5way_4k_indeed_v3",
+            "holo_cascade_5way_4k_holo27_v3",
+            "holo_cascade_5way_4k_indeed_v2",
+            "holo_cascade_5way_4k_holo27_v2",
+        ):
             fp = drive_root / fin_name / "report.json"
             if fp.exists():
                 finalizer_reports[fin_name] = json.loads(fp.read_text(encoding="utf-8"))
