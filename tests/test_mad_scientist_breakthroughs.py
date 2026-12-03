@@ -481,3 +481,10 @@ def test_jedi_builder_parsers_roll_augment_and_fast_adaptive_gate(tmp_path):
     # 4. GRPO difficulty weighting boosts top-toolbar & micro-icons
     assert difficulty_weight([500, 20, 560, 60], [1920, 1080]) >= 1.8
     assert difficulty_weight([500, 500, 520, 520], [1920, 1080]) >= 2.0
+
+    # 5. Substring guard: 'holo4-27b' must NEVER match '7b' small-model bf16 bypass!
+    from train.distill_multi_teacher import _is_small_model_name
+    assert _is_small_model_name("holo4_27b hcompany/holo4-27b") is False
+    assert _is_small_model_name("indeed_ui_32b intelligence-indeed/indeed-ui-32b") is False
+    assert _is_small_model_name("kv_ground_8b repo/kv-ground-8b") is True
+    assert _is_small_model_name("gta1_7b repo/gta1-7b") is True

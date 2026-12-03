@@ -459,6 +459,12 @@ def fuse_multi_teacher_dataset(
     return summary
 
 
+def _is_small_model_name(low_name: str) -> bool:
+    """Return True for <=9B models without falsely matching '27b'/'32b' on '7b'/'2b'."""
+    import re
+    return bool(re.search(r"(?<![0-9])(0\.8b|4b|7b|8b|9b)(?![a-z0-9])", low_name))
+
+
 def _should_use_4bit(teacher_key: str, repo: str, load_4bit: bool, device: str) -> bool:
     """Use native bf16 on 80GB A100 (2.5-3x faster than NF4!) unless model exceeds VRAM."""
     if not load_4bit or device != "cuda":
@@ -467,7 +473,7 @@ def _should_use_4bit(teacher_key: str, repo: str, load_4bit: bool, device: str) 
 
     vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
     low_name = f"{teacher_key} {repo}".lower()
-    is_small = any(tag in low_name for tag in ("8b", "9b", "7b", "4b", "0.8b"))
+    is_small = _is_small_model_name(low_name)
     if is_small and vram_gb >= 22.0:
         return False  # 8B in native bf16 = ~16GB -> fits on L4 & A100, 3x faster than 4-bit!
     if vram_gb >= 74.0 and not any(tag in low_name for tag in ("72b", "235b")):
