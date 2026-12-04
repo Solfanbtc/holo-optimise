@@ -84,34 +84,45 @@ if [ ! -f "${LOCAL_POOL}/train_v4_jedi.jsonl" ]; then
   cp "${LOCAL_POOL}/v4_jedi_summary.json" "${V4_DIR}/v4_jedi_summary.json"
 fi
 
-# 2. Multi-Teacher Soft-Digit Labeling on 5,000 Jedi+ShowUI samples (Holo4-27B + Indeed-UI-32B, auto-resume!)
-for TKEY in holo4_27b indeed_ui_32b; do
-  OUT_P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
-  if [ ! -f "$OUT_P" ] || [ "$(wc -l < "$OUT_P")" -lt 5000 ]; then
-    echo "[V4-JEDI] Stage 2: Soft-Digit labeling ${TKEY} on 5,000 Jedi+ShowUI rows -> ${OUT_P}..."
-    rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
-    python3 -m train.distill_multi_teacher label \
-      --teacher "$TKEY" \
-      --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
-      --out "$OUT_P" \
-      --max-samples 5000
-    rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
-  fi
-done
-
-FUSE_ARGS=()
-for TKEY in holo4_27b indeed_ui_32b; do
-  P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
-  [ -f "$P" ] && [ "$(wc -l < "$P")" -ge 500 ] && FUSE_ARGS+=(--teacher-pred "${TKEY}=${P}")
-done
+# 2. Multi-Teacher Soft-Digit Labeling on 5,000 Jedi+ShowUI samples (requires >= 20 GB VRAM: L4/A100!)
 FUSED_V4="/content/fused_v4_jedi"
-echo "[V4-JEDI] Fusing Jedi Soft-Digit teachers + Multi-Scale Zoom Crops..."
-python3 -m train.distill_multi_teacher fuse \
-  --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
-  --out-dir "$FUSED_V4" \
-  "${FUSE_ARGS[@]}" \
-  --min-agree 1 --synthesize-zoom
-cp "${FUSED_V4}/multi_teacher_summary.json" "${V4_DIR}/multi_teacher_summary_v4.json"
+TRAIN_STAGE3_JSONL="${LOCAL_POOL}/train_v4_jedi.jsonl"
+if [ "$VRAM_GB" -ge 20 ]; then
+  for TKEY in holo4_27b indeed_ui_32b; do
+    OUT_P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
+    if [ ! -f "$OUT_P" ] || [ "$(wc -l < "$OUT_P")" -lt 5000 ]; then
+      echo "[V4-JEDI] Stage 2: Soft-Digit labeling ${TKEY} on 5,000 Jedi+ShowUI rows -> ${OUT_P}..."
+      rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
+      python3 -m train.distill_multi_teacher label \
+        --teacher "$TKEY" \
+        --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
+        --out "$OUT_P" \
+        --max-samples 5000
+      rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
+    fi
+  done
+
+  FUSE_ARGS=()
+  for TKEY in holo4_27b indeed_ui_32b; do
+    P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
+    [ -f "$P" ] && [ "$(wc -l < "$P")" -ge 500 ] && FUSE_ARGS+=(--teacher-pred "${TKEY}=${P}")
+  done
+  if [ "${#FUSE_ARGS[@]}" -gt 0 ]; then
+    echo "[V4-JEDI] Fusing Jedi Soft-Digit teachers + Multi-Scale Zoom Crops..."
+    python3 -m train.distill_multi_teacher fuse \
+      --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
+      --out-dir "$FUSED_V4" \
+      "${FUSE_ARGS[@]}" \
+      --min-agree 1 --synthesize-zoom
+    cp "${FUSED_V4}/multi_teacher_summary.json" "${V4_DIR}/multi_teacher_summary_v4.json"
+    TRAIN_STAGE3_JSONL="${FUSED_V4}/super_distill.jsonl"
+  fi
+else
+  echo "[V4-JEDI] T4 (${VRAM_GB} GB) detected: skipping 27B/32B labeling and training Stage-3 OPD + Stage-4 GRPO directly on 22K Jedi+ShowUI GT!"
+  TRAIN_EDGE=960
+  GRPO_EDGE=1280
+  EVAL_BS=2
+fi
 
 # 3. Stage-1 OPD-Super on V4-Jedi (starting from V3-Super-QK75 if ready, else V2-OPD27-QK75)
 INIT_MODEL="${CKPT_ROOT}/holo4_08b_v3_super_qk75"
@@ -126,7 +137,7 @@ if [ ! -d "${V4_OPD}/merged_model" ]; then
   python3 -m train.distill_v2_opd \
     --student "$INIT_MODEL" \
     --teacher none \
-    --train-jsonl "${FUSED_V4}/super_distill.jsonl" \
+    --train-jsonl "$TRAIN_STAGE3_JSONL" \
     --out-dir "$V4_OPD" \
     --lora-r 128 --on-policy-prob 0.30 \
     --max-image-edge "$TRAIN_EDGE" --epochs 1
