@@ -428,7 +428,10 @@ def run_4k_joint_crop_finalizer(
     else:
         load_kwargs["dtype"] = torch.bfloat16 if device == "cuda" else torch.float32
 
-    model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
+    try:
+        model = AutoModelForImageTextToText.from_pretrained(repo, use_kernels=False, **load_kwargs)
+    except TypeError:
+        model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
     model.eval()
 
     # Precompute Yes / No token IDs once for calibrated 1-token Ring Verification log-odds

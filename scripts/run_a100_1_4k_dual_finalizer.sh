@@ -19,6 +19,7 @@ LOCAL_POOL="/content/pool_v3_a1"
 export HF_HOME="/content/hf_cache"
 export PYTHONPATH="${REPO}"
 export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
+export USE_KERNELS=0
 mkdir -p "$HF_HOME" "$DRIVE" "$V3_DIR" "$LOCAL_POOL"
 exec > >(stdbuf -oL tee -a "${DRIVE}/live_a100_1.log") 2>&1
 echo "========== [A100-1] START $(date -u +%Y-%m-%dT%H:%M:%SZ) =========="

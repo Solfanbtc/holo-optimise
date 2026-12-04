@@ -557,7 +557,10 @@ def run_single_teacher_labeler(
         load_kwargs["dtype"] = dtype
 
     # AutoModelForImageTextToText dispatches Qwen3VL, Qwen3VLMoe (UI-Venus-1.5-30B-A3B), and Qwen3_5 cleanly!
-    model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
+    try:
+        model = AutoModelForImageTextToText.from_pretrained(repo, use_kernels=False, **load_kwargs)
+    except TypeError:
+        model = AutoModelForImageTextToText.from_pretrained(repo, **load_kwargs)
     model.eval()
 
     digit_ids = [

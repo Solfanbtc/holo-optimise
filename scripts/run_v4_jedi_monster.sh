@@ -25,6 +25,7 @@ LOCAL_POOL="/content/pool_v4_jedi"
 export HF_HOME="/content/hf_cache"
 export PYTHONPATH="${REPO}"
 export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
+export USE_KERNELS=0
 mkdir -p "$HF_HOME" "$DRIVE" "$V4_DIR" "$CKPT_ROOT" "$LOCAL_POOL"
 exec > >(stdbuf -oL tee -a "${DRIVE}/live_v4_jedi.log") 2>&1
 echo "========== [V4-JEDI] START $(date -u +%Y-%m-%dT%H:%M:%SZ) =========="
