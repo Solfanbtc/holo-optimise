@@ -263,19 +263,38 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
         for i, r in enumerate(ref_rows)
     ]
 
-    # Dual-4K Augmented unseen-app OOF Meta-Arbiter: evaluate BOTH L2-Logistic and Calibrated Ensemble
+    # Dual-4K Augmented unseen-app OOF Meta-Arbiter with Decoupled Easy/Hard Routing:
+    # - Unescalated screens (zero 4K calls) use `arb_base` directly -> ZERO regime contamination!
+    # - Escalated disagreement screens use the Dual-4K + Ring-Verifier arbiter (trained inside strict GroupKFold).
     exp_names, fams, aug_preds = build_4k_augmented_experts(
         ref_rows, base_preds, h27_map, ind_map, base_fams=base_fams
     )
-    arb_4k_log = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="logistic", n_splits=5)
+    arb_4k_log = fit_eval_groupkfold_arbiter(
+        ref_rows, exp_names, fams, aug_preds, model_type="logistic", n_splits=5, listwise_weight=0.5
+    )
     arb_4k_ens = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="ensemble", n_splits=5)
 
-    best_model_type = "ensemble" if arb_4k_ens.hits >= arb_4k_log.hits else "logistic"
-    arb_4k = arb_4k_ens if best_model_type == "ensemble" else arb_4k_log
-    aug_hits = [
-        int(i in arb_4k.selected_by_sample and metrics.point_in_bbox(arb_4k.selected_by_sample[i][1], arb_4k.selected_by_sample[i][2], r["bbox"]))
-        for i, r in enumerate(ref_rows)
-    ]
+    def _decouple(arb_hard):
+        sel_map: dict[int, tuple[float, float, float, str]] = {}
+        hits_vec: list[int] = []
+        for i, r in enumerate(ref_rows):
+            sid = str(r["id"])
+            escalated = (sid in h27_map) or (sid in ind_map)
+            sel = arb_hard.selected_by_sample.get(i) if escalated else arb_base.selected_by_sample.get(i)
+            if sel is None:
+                sel = arb_base.selected_by_sample.get(i)
+            if sel is not None:
+                sel_map[i] = sel
+                hits_vec.append(int(metrics.point_in_bbox(sel[1], sel[2], r["bbox"])))
+            else:
+                hits_vec.append(0)
+        return sel_map, hits_vec
+
+    sel_log, hits_log = _decouple(arb_4k_log)
+    sel_ens, hits_ens = _decouple(arb_4k_ens)
+    best_model_type = "ensemble" if sum(hits_ens) > sum(hits_log) else "logistic_listwise"
+    final_sel = sel_ens if best_model_type == "ensemble" else sel_log
+    aug_hits = hits_ens if best_model_type == "ensemble" else hits_log
 
     n = len(ref_rows)
     lo, hi = wilson_ci95(sum(aug_hits), n)
@@ -288,7 +307,7 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
         cat = infer_domain_category(r)
         cat_tot[cat] += 1
         cat_hit[cat] += aug_hits[i]
-        sel = arb_4k.selected_by_sample.get(i)
+        sel = final_sel.get(i)
         out_preds.append({
             "id": str(r["id"]),
             "pred_x": sel[1] if sel else None,
@@ -307,10 +326,10 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
         "indeed_4k_rows_loaded": len(ind_map),
         "experts_used": exp_names,
         "base_meta_arbiter_acc": round(sum(base_hits) / n, 5),
-        "dual_4k_logistic_hits": arb_4k_log.hits,
-        "dual_4k_logistic_acc": round(arb_4k_log.accuracy, 5),
-        "dual_4k_ensemble_hits": arb_4k_ens.hits,
-        "dual_4k_ensemble_acc": round(arb_4k_ens.accuracy, 5),
+        "dual_4k_logistic_hits": sum(hits_log),
+        "dual_4k_logistic_acc": round(sum(hits_log) / n, 5),
+        "dual_4k_ensemble_hits": sum(hits_ens),
+        "dual_4k_ensemble_acc": round(sum(hits_ens) / n, 5),
         "selected_arbiter_type": best_model_type,
         "dual_4k_meta_arbiter_hits": sum(aug_hits),
         "dual_4k_meta_arbiter_acc": round(sum(aug_hits) / n, 5),

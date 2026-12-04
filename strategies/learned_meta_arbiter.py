@@ -126,14 +126,29 @@ def extract_candidate_features(
             )
             if use_ring_features:
                 rec_en = expert_preds[en].get(sid) or {}
+                lo1 = float(rec_en.get("ring_log_odds_holo27") or 0.0)
+                lo2 = float(rec_en.get("ring_log_odds_indeed") or 0.0)
+                h1 = float(rec_en.get("has_ring_holo27") or 0.0)
+                h2 = float(rec_en.get("has_ring_indeed") or 0.0)
+                d1 = float(rec_en.get("dist_p2_holo27") if rec_en.get("dist_p2_holo27") is not None else 1.0)
+                d2 = float(rec_en.get("dist_p2_indeed") if rec_en.get("dist_p2_indeed") is not None else 1.0)
+                both_ring = h1 * h2
+                ring_min = min(lo1, lo2) if both_ring > 0.0 else (lo1 if h1 > 0.0 else lo2)
+                s1 = math.exp(-0.5 * (d1 / 0.020) ** 2)
+                s2 = math.exp(-0.5 * (d2 / 0.020) ** 2)
                 base_feat = base_feat + [
-                    float(rec_en.get("ring_log_odds_holo27") or 0.0),
-                    float(rec_en.get("ring_log_odds_indeed") or 0.0),
+                    lo1,
+                    lo2,
                     float(rec_en.get("ring_margin") or 0.0),
-                    float(rec_en.get("has_ring_holo27") or 0.0),
-                    float(rec_en.get("has_ring_indeed") or 0.0),
-                    float(rec_en.get("dist_p2_holo27") if rec_en.get("dist_p2_holo27") is not None else 1.0),
-                    float(rec_en.get("dist_p2_indeed") if rec_en.get("dist_p2_indeed") is not None else 1.0),
+                    h1,
+                    h2,
+                    d1,
+                    d2,
+                    lo1 + lo2,
+                    ring_min,
+                    both_ring,
+                    s1 * s2,
+                    max(s1, s2),
                 ]
             raw_cands.append((e_idx, en, p, base_feat, kde_s[1], kde_cf[1]))
 

@@ -573,8 +573,8 @@ def test_ring_features_and_ensemble_meta_arbiter_groupkfold():
     assert aug_preds["indeed_ui_32b"]["r0"]["ring_margin"] < -3.5
 
     X_ring, _, _, _ = extract_candidate_features(rows, names, fams, aug_preds)
-    # 2 extra experts (holo4_27b_4k, holo4_27b_4k_p2) add +4 cols (one-hot + sim_to), plus +7 Ring-Verifier cols = +11
-    assert X_ring.shape[1] == X_plain.shape[1] + 4 + 7
+    # 2 extra experts (holo4_27b_4k, holo4_27b_4k_p2) add +4 cols (one-hot + sim_to), plus +12 Ring-Verifier & Dual-4K interaction cols = +16
+    assert X_ring.shape[1] == X_plain.shape[1] + 4 + 12
 
     res_ens = fit_eval_groupkfold_arbiter(
         rows, names, fams, aug_preds, model_type="ensemble", n_splits=3, n_seeds=1, epochs=50
