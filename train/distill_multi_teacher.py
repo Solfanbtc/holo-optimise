@@ -481,6 +481,44 @@ def _should_use_4bit(teacher_key: str, repo: str, load_4bit: bool, device: str) 
     return True
 
 
+# Exact official Qwen3-VL / GUI-Owl-1.5 / Indeed-UI / KV-Ground <tools> system prompt (82.7% / 80.5% SS-Pro)
+QWEN3VL_OFFICIAL_SYSTEM_PROMPT = """You are a helpful assistant. The user will give you an instruction, and you MUST left click on the corresponding UI element via tool call. If you are not sure about where to click, guess a most likely one.
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{"type": "function", "function": {"name": "computer_use", "description": "Use a mouse to interact with a computer.\\n* The screen's resolution is 1000x1000.\\n* Make sure to click any buttons, links, icons, etc with the cursor tip in the center of the element. \\n* You can only use the left_click action to interact with the computer.", "parameters": {"properties": {"action": {"description": "The action to perform. The available actions are:\\n* `left_click`: Click the left mouse button with coordinate (x, y).", "enum": ["left_click"], "type": "string"}, "coordinate": {"description": "(x, y): The x (pixels from the left edge) and y (pixels from the top edge) coordinates to move the mouse to. Required only by `action=left_click`.", "type": "array"}, "required": ["action"], "type": "object"}}}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>"""
+
+
+def parse_tool_call_coords(text: str, w: int, h: int) -> tuple[float | None, float | None]:
+    """Parse official Qwen3-VL `<tool_call>` JSON coordinates normalized to [0, 1000]."""
+    if "<tool_call>" in text:
+        try:
+            start = text.index("<tool_call>") + len("<tool_call>")
+            end = text.index("</tool_call>", start) if "</tool_call>" in text[start:] else len(text)
+            obj = json.loads(text[start:end].strip())
+            args = obj.get("arguments") or {}
+            if args.get("action") == "refusal":
+                return (None, None)
+            coord = args.get("coordinate")
+            if isinstance(coord, (list, tuple)) and len(coord) >= 2:
+                cx, cy = float(coord[0]), float(coord[1])
+                if cx >= 0 and cy >= 0:
+                    return (w * cx / 1000.0, h * cy / 1000.0)
+        except Exception:
+            pass
+    return parse_universal_teacher_coords(text, w, h)
+
+
 def run_single_teacher_labeler(
     input_jsonl: Path,
     out_preds_jsonl: Path,
@@ -493,6 +531,8 @@ def run_single_teacher_labeler(
     eval_split: bool = False,
     zoom_in: bool = False,
     zoom_crop_frac: float = 0.45,
+    native_qwen3vl: bool = False,
+    resize_to_origin: bool = False,
 ) -> dict[str, Any]:
     """Run one frontier open-weight teacher on clean training rows or eval split (+ optional 2-pass Zoom-In & zc)."""
     import torch
@@ -533,8 +573,22 @@ def run_single_teacher_labeler(
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
     use_4bit = _should_use_4bit(teacher_key, repo, load_4bit, device)
-    print(f"[multi_teacher:{teacher_key}] Loading {repo} (family={family}, 4bit={use_4bit}, zoom_in={zoom_in})...", flush=True)
-    processor = AutoProcessor.from_pretrained(repo)
+    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if device == "cuda" else 0.0
+    if native_qwen3vl:
+        # Official Indeed-UI / KV-Ground recipe: 0.5x crop + resize_to_origin + full native 4K on A100 (>=38GB)!
+        zoom_crop_frac = 0.50
+        resize_to_origin = True
+        max_image_edge = 4096 if vram_gb >= 38.0 else 2560
+    print(
+        f"[multi_teacher:{teacher_key}] Loading {repo} (family={family}, 4bit={use_4bit}, zoom_in={zoom_in}, "
+        f"native_qwen3vl={native_qwen3vl}, max_edge={max_image_edge}, resize_to_origin={resize_to_origin})...",
+        flush=True,
+    )
+    if native_qwen3vl:
+        max_pix = 99999999 if vram_gb >= 38.0 else 3686400
+        processor = AutoProcessor.from_pretrained(repo, min_pixels=65536, max_pixels=max_pix)
+    else:
+        processor = AutoProcessor.from_pretrained(repo)
 
     load_kwargs: dict[str, Any] = {
         "device_map": "auto" if device == "cuda" else None,
@@ -571,7 +625,20 @@ def run_single_teacher_labeler(
     digit_ids_t = torch.tensor(digit_ids, device=device, dtype=torch.long)
 
     def _infer_one(im_in: Image.Image, instr: str, w_ref: int, h_ref: int, capture_probs: bool):
-        if family == "gui_owl":
+        if native_qwen3vl and family == "gui_owl":
+            messages = [
+                {"role": "system", "content": [{"type": "text", "text": QWEN3VL_OFFICIAL_SYSTEM_PROMPT}]},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": im_in},
+                        {"type": "text", "text": instr},
+                    ],
+                },
+            ]
+            chat_kwargs = {}
+            max_tok = 96
+        elif family == "gui_owl":
             messages = [
                 {"role": "system", "content": [{"type": "text", "text": GUI_OWL_SYSTEM_PROMPT}]},
                 {
@@ -583,6 +650,7 @@ def run_single_teacher_labeler(
                 },
             ]
             chat_kwargs = {}
+            max_tok = 48
         else:
             messages = [
                 {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
@@ -595,6 +663,7 @@ def run_single_teacher_labeler(
                 },
             ]
             chat_kwargs = {"enable_thinking": False}
+            max_tok = 48
 
         try:
             inputs = processor.apply_chat_template(
@@ -609,7 +678,7 @@ def run_single_teacher_labeler(
         with torch.inference_mode():
             gen = model.generate(
                 **inputs,
-                max_new_tokens=48,
+                max_new_tokens=max_tok,
                 do_sample=False,
                 output_scores=capture_probs,
                 return_dict_in_generate=True,
@@ -626,13 +695,27 @@ def run_single_teacher_labeler(
                     d_p = torch.softmax(d_logits / 1.5, dim=-1).cpu().tolist()
                     dprobs.append([round(float(v), 5) for v in d_p])
 
-        if family == "gui_owl":
+        if native_qwen3vl and family == "gui_owl":
+            px, py = parse_tool_call_coords(gen_text, w_ref, h_ref)
+        elif family == "gui_owl":
             px, py = parse_universal_teacher_coords(gen_text, w_ref, h_ref)
         else:
             px, py = parse_coordinates(gen_text, w_ref, h_ref)
             if px is None or py is None:
                 px, py = parse_universal_teacher_coords(gen_text, w_ref, h_ref)
         return px, py, dprobs, gen_text
+
+    def _infer_safe(im_raw: Image.Image, instr: str, w_ref: int, h_ref: int, capture_probs: bool):
+        edges = [max_image_edge, 2560, 1920, 1440] if max_image_edge > 2560 else [max_image_edge, 1920, 1440]
+        last_err: Exception | None = None
+        for edge in edges:
+            try:
+                im_cur = _downscale(im_raw, edge) if max(im_raw.size) > edge else im_raw
+                return _infer_one(im_cur, instr, w_ref, h_ref, capture_probs)
+            except torch.cuda.OutOfMemoryError as exc:
+                last_err = exc
+                torch.cuda.empty_cache()
+        raise last_err if last_err is not None else RuntimeError("OOM in _infer_safe")
 
     hits = sum(1 for r in preds if r.get("hit"))
     for idx, row in enumerate(rows, 1):
@@ -646,10 +729,9 @@ def run_single_teacher_labeler(
         with Image.open(img_p) as im:
             raw_im = im.convert("RGB")
         ow, oh = raw_im.size
-        im_in = _downscale(raw_im, max_image_edge)
 
-        p1_x, p1_y, digit_probs_row, gen_text = _infer_one(
-            im_in, row["instruction"], ow, oh, capture_probs=not zoom_in
+        p1_x, p1_y, digit_probs_row, gen_text = _infer_safe(
+            raw_im, row["instruction"], ow, oh, capture_probs=not zoom_in
         )
         px, py, zc = p1_x, p1_y, 0.5
 
@@ -657,9 +739,13 @@ def run_single_teacher_labeler(
             crop_im, box = _crop_around_point(raw_im, p1_x, p1_y, crop_frac=zoom_crop_frac)
             bx1, by1, bx2, by2 = box
             cw, ch = crop_im.size
-            crop_in = _downscale(crop_im, max_image_edge)
-            c_x, c_y, _, gen_text2 = _infer_one(
-                crop_in, row["instruction"], cw, ch, capture_probs=False
+            if resize_to_origin:
+                # Official Indeed-UI / KV-Ground zoom-in: upscale 0.5x crop back to original image size!
+                crop_for_model = crop_im.resize((ow, oh), Image.BICUBIC)
+            else:
+                crop_for_model = crop_im
+            c_x, c_y, _, gen_text2 = _infer_safe(
+                crop_for_model, row["instruction"], cw, ch, capture_probs=False
             )
             if c_x is not None and c_y is not None:
                 px = float(bx1) + float(c_x)
@@ -684,12 +770,11 @@ def run_single_teacher_labeler(
             "raw": gen_text,
         })
         n_cur = len(preds)
-        if n_cur % 50 == 0 or idx == len(rows):
+        if n_cur % 25 == 0 or idx == len(rows):
             print(
                 f"[multi_teacher:{teacher_key}] {n_cur}/{len(rows)} | hits={hits} ({hits/max(n_cur,1):.1%})",
                 flush=True,
             )
-        if n_cur % 100 == 0:
             data.write_jsonl(out_preds_jsonl, preds)
 
     data.write_jsonl(out_preds_jsonl, preds)
@@ -723,6 +808,11 @@ def main(argv: list[str] | None = None) -> int:
     p_label.add_argument("--no-4bit", action="store_true")
     p_label.add_argument("--eval-split", action="store_true", help="Allow labeling held-out eval splits for cascade eval")
     p_label.add_argument("--zoom-in", action="store_true", help="Enable 2-pass coarse-to-fine zoom + zoom_consistency logging")
+    p_label.add_argument(
+        "--native-qwen3vl",
+        action="store_true",
+        help="Use official Qwen3-VL <tools> prompt + full 4K native resolution + 0.5x resize_to_origin=True zoom (82.7%/80.5% recipe)",
+    )
 
     p_fuse = sub.add_parser("fuse", help="Fuse multiple teacher JSONLs into Super-Distill + per-category splits")
     p_fuse.add_argument("--input", type=Path, required=True)
@@ -746,6 +836,7 @@ def main(argv: list[str] | None = None) -> int:
             load_4bit=not args.no_4bit,
             eval_split=args.eval_split,
             zoom_in=args.zoom_in,
+            native_qwen3vl=args.native_qwen3vl,
         )
         print(json.dumps(rep, indent=2))
         return 0

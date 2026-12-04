@@ -28,6 +28,10 @@ from train.distill_multi_teacher import CATEGORIES, infer_domain_category
 REPO = Path(__file__).resolve().parent.parent
 
 OPTIONAL_EXPERTS: tuple[tuple[str, str, str], ...] = (
+    ("indeed_ui_32b_native", "qwen3_vl_native", "sspro1581_native_indeed_ui_32b.jsonl"),
+    ("kv_ground_8b_native", "qwen3_vl_native", "sspro1581_native_kv_ground_8b.jsonl"),
+    ("gui_owl_32b_native", "qwen3_vl_native", "sspro1581_native_gui_owl_32b.jsonl"),
+    ("mai_ui_8b_native", "mai_ui_native", "sspro1581_native_mai_ui_8b.jsonl"),
     ("mai_ui_8b", "mai_ui", "sspro1581_zoom_mai_ui_8b.jsonl"),
     ("ui_venus_15_30b", "ui_venus_moe", "sspro1581_zoom_ui_venus_15_30b.jsonl"),
 )
@@ -249,8 +253,11 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
                 base_preds[opt_name] = {str(r["id"]): r for r in opt_rows}
                 base_fams[opt_name] = opt_fam
 
-    # Prefer v3 Ring-Verifier + Micro-Zoom; fall back cleanly to v2 partial if v3 not started yet
+    # Prefer v4 native-disagreement Ring-Verifier + merge with v3 Ring-Verifier maps when both exist
     h27_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_holo27_v3/partial_finalizer.jsonl")
+    h27_v4 = _load_finalizer_map(drive_root / "holo_cascade_native_4k_holo27_v4/partial_finalizer.jsonl")
+    if h27_v4:
+        h27_map.update(h27_v4)
     ind_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_indeed_v3/partial_finalizer.jsonl")
     if not ind_map:
         ind_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_indeed_v2/partial_finalizer.jsonl")

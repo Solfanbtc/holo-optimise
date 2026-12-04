@@ -580,3 +580,14 @@ def test_ring_features_and_ensemble_meta_arbiter_groupkfold():
         rows, names, fams, aug_preds, model_type="ensemble", n_splits=3, n_seeds=1, epochs=50
     )
     assert res_ens.accuracy >= 0.95
+
+
+def test_official_qwen3vl_tool_call_parser():
+    from train.distill_multi_teacher import QWEN3VL_OFFICIAL_SYSTEM_PROMPT, parse_tool_call_coords
+
+    assert "<tools>" in QWEN3VL_OFFICIAL_SYSTEM_PROMPT and "computer_use" in QWEN3VL_OFFICIAL_SYSTEM_PROMPT
+    raw = '<tool_call>\n{"name": "computer_use", "arguments": {"action": "left_click", "coordinate": [250, 500]}}\n</tool_call>'
+    x, y = parse_tool_call_coords(raw, 3840, 2160)
+    assert abs(x - 960.0) < 1e-4 and abs(y - 1080.0) < 1e-4
+    rx, ry = parse_tool_call_coords('<tool_call>{"name":"computer_use","arguments":{"action":"refusal"}}</tool_call>', 1920, 1080)
+    assert rx is None and ry is None

@@ -91,6 +91,8 @@ TRAIN_STAGE3_JSONL="${LOCAL_POOL}/train_v4_jedi.jsonl"
 if [ "$VRAM_GB" -ge 20 ]; then
   for TKEY in holo4_27b indeed_ui_32b; do
     OUT_P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
+    NATIVE_FLAG=()
+    [ "$TKEY" = "indeed_ui_32b" ] && NATIVE_FLAG=(--native-qwen3vl)
     if [ ! -f "$OUT_P" ] || [ "$(wc -l < "$OUT_P")" -lt 5000 ]; then
       echo "[V4-JEDI] Stage 2: Soft-Digit labeling ${TKEY} on 5,000 Jedi+ShowUI rows -> ${OUT_P}..."
       rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
@@ -98,7 +100,8 @@ if [ "$VRAM_GB" -ge 20 ]; then
         --teacher "$TKEY" \
         --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
         --out "$OUT_P" \
-        --max-samples 5000
+        --max-samples 5000 \
+        "${NATIVE_FLAG[@]}"
       rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
     fi
   done
