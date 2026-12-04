@@ -36,8 +36,8 @@ PY
 VRAM_GB=$(python3 -c "import torch; print(int(torch.cuda.get_device_properties(0).total_memory / (1024**3)))" 2>/dev/null || echo 0)
 GPU_NAME=$(python3 -c "import torch; print(torch.cuda.get_device_name(0))" 2>/dev/null || echo "unknown")
 echo "[WORLD-NO1] GPU=${GPU_NAME} | VRAM=${VRAM_GB} GB"
-if [ "$VRAM_GB" -lt 22 ]; then
-  echo "[WORLD-NO1] ERROR: Need >= 22 GB VRAM (A100-80GB strongly recommended!). Detected ${GPU_NAME} (${VRAM_GB} GB)."
+if [ "$VRAM_GB" -lt 14 ]; then
+  echo "[WORLD-NO1] ERROR: Need >= 14 GB VRAM. Detected ${GPU_NAME} (${VRAM_GB} GB)."
   exit 1
 fi
 
@@ -69,17 +69,22 @@ run_native_expert() {
     --out-dir "${DRIVE}/dual_4k_arbiter_final" || true
 }
 
-# 1. KV-Ground-8B (~18 min, native bf16, official target ~80.5% solo!)
+# 1. KV-Ground-8B (native 4K/2560px, official target ~80.5% solo! Fits on T4 4-bit AND L4/A100/H100 bf16!)
 run_native_expert "kv_ground_8b"
 
-# 2. Indeed-UI-32B (~45 min on A100-80GB in FULL bf16, official target ~82.7% solo!)
+# 2. MAI-UI-8B (orthogonal Tongyi-MAI 8B lineage! Fits on T4 4-bit AND L4/A100/H100 bf16!)
+run_native_expert "mai_ui_8b"
+
+if [ "$VRAM_GB" -lt 22 ]; then
+  echo "[WORLD-NO1] T4 (${VRAM_GB} GB) detected: 8B native experts + Meta-Arbiter DONE! Switch to L4/A100/H100 for 32B experts."
+  exit 0
+fi
+
+# 3. Indeed-UI-32B (~45 min on A100/H100 in FULL bf16, official target ~82.7% solo!)
 run_native_expert "indeed_ui_32b"
 
-# 3. GUI-Owl-1.5-32B (~45 min on A100-80GB in FULL bf16, official target ~80.3% solo!)
+# 4. GUI-Owl-1.5-32B (~45 min on A100/H100 in FULL bf16, official target ~80.3% solo!)
 run_native_expert "gui_owl_32b"
-
-# 4. MAI-UI-8B (~18 min, orthogonal Tongyi-MAI 8B lineage!)
-run_native_expert "mai_ui_8b"
 
 # 5. Targeted Holo4-27B 4K v4 Ring-Verifier ONLY on the remaining disagreements of the Native Dream Team!
 OUT_V4="${DRIVE}/holo_cascade_native_4k_holo27_v4"
