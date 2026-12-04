@@ -1,0 +1,197 @@
+"""Zero-Leakage Dual-Family 4K v3 + L2-Logistic Meta-Arbiter Fusion on ScreenSpot-Pro (1,581).
+
+Automatically loads all 5 base 1920px experts + any available 4K v3 / v2 Finalizer outputs
+(`holo_cascade_5way_4k_holo27_v3`, `holo_cascade_5way_4k_indeed_v3`, and `indeed_v2` fallback),
+injects 4K Pass-1, 4K Pass-2 micro-zoom, and 1:1 Hollow-Ring Verifier calibrated `p_yes` into the
+strict 5-fold unseen-app GroupKFold L2-Logistic Meta-Arbiter, and writes:
+  - `runs/dual_4k_arbiter_report.json`
+  - `runs/dual_4k_arbiter_predictions.jsonl`
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from analysis.build_master_backtest import DEFAULT_DRIVE, paired_mcnemar, wilson_ci95
+from harness import data, metrics
+from strategies.learned_meta_arbiter import fit_eval_groupkfold_arbiter
+from train.distill_multi_teacher import CATEGORIES, infer_domain_category
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _sigmoid(x: float) -> float:
+    return 1.0 / (1.0 + math.exp(-max(-12.0, min(12.0, float(x)))))
+
+
+def _load_finalizer_map(path: Path) -> dict[str, dict[str, Any]]:
+    if not path.exists() or path.stat().st_size == 0:
+        return {}
+    return {str(r["id"]): r for r in data.load_jsonl(path)}
+
+
+def build_4k_augmented_experts(
+    ref_rows: list[dict[str, Any]],
+    base_preds: dict[str, dict[str, dict[str, Any]]],
+    holo27_4k_map: dict[str, dict[str, Any]],
+    indeed_4k_map: dict[str, dict[str, Any]],
+) -> tuple[list[str], dict[str, str], dict[str, dict[str, dict[str, Any]]]]:
+    """Combine 5 base experts with available Dual-Family 4K P1/P2 clicks and Ring-Verifier p_yes."""
+    exp_names = ["indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b"]
+    fams = {
+        "indeed_ui_32b": "qwen3_vl",
+        "gui_owl_32b": "qwen3_vl",
+        "kv_ground_8b": "qwen3_vl",
+        "holo4_27b": "qwen35",
+        "holo_08b": "qwen35",
+    }
+    # Deep-copy base dicts so we can enrich `zoom_consistency` with 1:1 4K Ring-Verifier p_yes on matched clusters
+    preds: dict[str, dict[str, dict[str, Any]]] = {
+        en: {sid: dict(rec) for sid, rec in base_preds[en].items()} for en in exp_names
+    }
+
+    def _enrich_from_ring(fin_map: dict[str, dict[str, Any]], blend: float = 0.35) -> None:
+        for sid, frec in fin_map.items():
+            clusters = frec.get("clusters") or []
+            if not clusters:
+                continue
+            member_pyes: dict[str, float] = {}
+            for cl in clusters:
+                py = cl.get("p_yes")
+                if py is None and cl.get("log_odds") is not None:
+                    py = _sigmoid(float(cl["log_odds"]))
+                if py is None:
+                    continue
+                for m in cl.get("members") or []:
+                    member_pyes[str(m)] = float(py)
+            for en, py in member_pyes.items():
+                if en in preds and sid in preds[en]:
+                    old_zc = float(preds[en][sid].get("zoom_consistency") or 0.5)
+                    preds[en][sid]["zoom_consistency"] = round((1.0 - blend) * old_zc + blend * py, 4)
+
+    _enrich_from_ring(holo27_4k_map, blend=0.30)
+    _enrich_from_ring(indeed_4k_map, blend=0.30)
+
+    def _add_4k_expert(key: str, fam: str, fin_map: dict[str, dict[str, Any]], x_k: str, y_k: str, fallback_x: str, fallback_y: str) -> None:
+        if not fin_map:
+            return
+        m_out: dict[str, dict[str, Any]] = {}
+        for sid, frec in fin_map.items():
+            fx = frec.get(x_k) if frec.get(x_k) is not None else frec.get(fallback_x)
+            fy = frec.get(y_k) if frec.get(y_k) is not None else frec.get(fallback_y)
+            if fx is None or fy is None:
+                continue
+            lo = frec.get("fin_p2_log_odds")
+            zc = _sigmoid(float(lo)) if lo is not None else 0.72
+            m_out[sid] = {"id": sid, "pred_x": float(fx), "pred_y": float(fy), "zoom_consistency": round(zc, 4)}
+        if m_out:
+            exp_names.append(key)
+            fams[key] = fam
+            preds[key] = m_out
+
+    _add_4k_expert("holo4_27b_4k", "qwen35_4k", holo27_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
+    _add_4k_expert("holo4_27b_4k_p2", "qwen35_4k", holo27_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
+    _add_4k_expert("indeed_32b_4k", "qwen3_vl_4k", indeed_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
+    _add_4k_expert("indeed_32b_4k_p2", "qwen3_vl_4k", indeed_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
+    return exp_names, fams, preds
+
+
+def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    v3_dir = drive_root / "v3_super_distill"
+    ref_rows = data.load_jsonl(drive_root / "full_sspro_v2opd27_qk75_zc/predictions.jsonl")
+
+    base_preds = {
+        "indeed_ui_32b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_indeed_ui_32b.jsonl")},
+        "gui_owl_32b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_gui_owl_32b.jsonl")},
+        "kv_ground_8b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_kv_ground_8b.jsonl")},
+        "holo4_27b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_holo4_27b.jsonl")},
+        "holo_08b": {str(r["id"]): r for r in ref_rows},
+    }
+
+    # Prefer v3 Ring-Verifier + Micro-Zoom; fall back cleanly to v2 partial if v3 not started yet
+    h27_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_holo27_v3/partial_finalizer.jsonl")
+    ind_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_indeed_v3/partial_finalizer.jsonl")
+    if not ind_map:
+        ind_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_indeed_v2/partial_finalizer.jsonl")
+
+    # Baseline 5-way unseen-app OOF Meta-Arbiter (0 4K calls)
+    base_names = ["indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b"]
+    base_fams = {
+        "indeed_ui_32b": "qwen3_vl",
+        "gui_owl_32b": "qwen3_vl",
+        "kv_ground_8b": "qwen3_vl",
+        "holo4_27b": "qwen35",
+        "holo_08b": "qwen35",
+    }
+    arb_base = fit_eval_groupkfold_arbiter(ref_rows, base_names, base_fams, base_preds, model_type="logistic", n_splits=5)
+    base_hits = [
+        int(i in arb_base.selected_by_sample and metrics.point_in_bbox(arb_base.selected_by_sample[i][1], arb_base.selected_by_sample[i][2], r["bbox"]))
+        for i, r in enumerate(ref_rows)
+    ]
+
+    # Dual-4K Augmented unseen-app OOF Meta-Arbiter
+    exp_names, fams, aug_preds = build_4k_augmented_experts(ref_rows, base_preds, h27_map, ind_map)
+    arb_4k = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="logistic", n_splits=5)
+    aug_hits = [
+        int(i in arb_4k.selected_by_sample and metrics.point_in_bbox(arb_4k.selected_by_sample[i][1], arb_4k.selected_by_sample[i][2], r["bbox"]))
+        for i, r in enumerate(ref_rows)
+    ]
+
+    n = len(ref_rows)
+    lo, hi = wilson_ci95(sum(aug_hits), n)
+    best32_hits = [int(bool((base_preds["gui_owl_32b"].get(str(r["id"])) or {}).get("hit"))) for r in ref_rows]
+
+    cat_tot: Counter[str] = Counter()
+    cat_hit: Counter[str] = Counter()
+    out_preds: list[dict[str, Any]] = []
+    for i, r in enumerate(ref_rows):
+        cat = infer_domain_category(r)
+        cat_tot[cat] += 1
+        cat_hit[cat] += aug_hits[i]
+        sel = arb_4k.selected_by_sample.get(i)
+        out_preds.append({
+            "id": str(r["id"]),
+            "pred_x": sel[1] if sel else None,
+            "pred_y": sel[2] if sel else None,
+            "selected_expert": sel[3] if sel else None,
+            "prob": round(float(sel[0]), 4) if sel else 0.0,
+            "hit": bool(aug_hits[i]),
+            "domain_category": cat,
+        })
+
+    report = {
+        "n": n,
+        "holo27_4k_rows_loaded": len(h27_map),
+        "indeed_4k_rows_loaded": len(ind_map),
+        "experts_used": exp_names,
+        "base_meta_arbiter_acc": round(sum(base_hits) / n, 5),
+        "dual_4k_meta_arbiter_hits": sum(aug_hits),
+        "dual_4k_meta_arbiter_acc": round(sum(aug_hits) / n, 5),
+        "ci95": [round(lo, 4), round(hi, 4)],
+        "mcnemar_vs_base_meta_arbiter": paired_mcnemar(base_hits, aug_hits),
+        "mcnemar_vs_best_32b_solo": paired_mcnemar(best32_hits, aug_hits),
+        "per_category": {c: round(cat_hit[c] / cat_tot[c], 4) for c in CATEGORIES if cat_tot[c] > 0},
+    }
+    (out_dir / "dual_4k_arbiter_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    data.write_jsonl(out_dir / "dual_4k_arbiter_predictions.jsonl", out_preds)
+    print(json.dumps(report, indent=2))
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--drive-root", type=Path, default=DEFAULT_DRIVE)
+    parser.add_argument("--out-dir", type=Path, default=REPO / "runs")
+    args = parser.parse_args(argv)
+    run_dual_4k_fusion(args.drive_root, args.out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

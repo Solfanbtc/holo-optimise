@@ -488,3 +488,29 @@ def test_jedi_builder_parsers_roll_augment_and_fast_adaptive_gate(tmp_path):
     assert _is_small_model_name("indeed_ui_32b intelligence-indeed/indeed-ui-32b") is False
     assert _is_small_model_name("kv_ground_8b repo/kv-ground-8b") is True
     assert _is_small_model_name("gta1_7b repo/gta1-7b") is True
+
+
+def test_dual_4k_arbiter_expert_augmentation():
+    from analysis.fuse_dual_4k_arbiter import build_4k_augmented_experts
+
+    ref_rows = [{"id": "s1", "img_size": [3840, 2160], "bbox": [100, 100, 140, 140]}]
+    base_preds = {
+        en: {"s1": {"id": "s1", "pred_x": 120.0, "pred_y": 120.0, "zoom_consistency": 0.50}}
+        for en in ("indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b")
+    }
+    h27_map = {
+        "s1": {
+            "id": "s1",
+            "fin_p1_x": 118.0,
+            "fin_p1_y": 122.0,
+            "fin_p2_x": 119.0,
+            "fin_p2_y": 121.0,
+            "fin_p2_log_odds": 3.0,
+            "clusters": [{"x": 120.0, "y": 120.0, "members": ["holo4_27b"], "p_yes": 0.95}],
+        }
+    }
+    names, fams, preds = build_4k_augmented_experts(ref_rows, base_preds, h27_map, {})
+    assert "holo4_27b_4k" in names and "holo4_27b_4k_p2" in names
+    assert fams["holo4_27b_4k"] == "qwen35_4k"
+    # Base holo4_27b zc got boosted cleanly by the 1:1 4K Ring-Verifier p_yes (0.50 -> 0.635)!
+    assert preds["holo4_27b"]["s1"]["zoom_consistency"] > 0.60
