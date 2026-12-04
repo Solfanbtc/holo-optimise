@@ -514,3 +514,69 @@ def test_dual_4k_arbiter_expert_augmentation():
     assert fams["holo4_27b_4k"] == "qwen35_4k"
     # Base holo4_27b zc got boosted cleanly by the 1:1 4K Ring-Verifier p_yes (0.50 -> 0.635)!
     assert preds["holo4_27b"]["s1"]["zoom_consistency"] > 0.60
+    assert preds["holo4_27b"]["s1"]["has_ring_holo27"] == 1.0
+    assert preds["holo4_27b"]["s1"]["ring_log_odds_holo27"] > 2.5
+    assert preds["holo4_27b"]["s1"]["dist_p2_holo27"] < 0.01
+
+
+def test_ring_features_and_ensemble_meta_arbiter_groupkfold():
+    from analysis.fuse_dual_4k_arbiter import build_4k_augmented_experts
+    from strategies.learned_meta_arbiter import extract_candidate_features, fit_eval_groupkfold_arbiter
+
+    rows = []
+    base_preds = {en: {} for en in ("indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b", "mai_ui_8b")}
+    h27_map = {}
+    for i in range(36):
+        sid = f"r{i}"
+        rows.append({
+            "id": sid,
+            "application": f"app_{i % 6}",
+            "instruction": "click tiny button",
+            "img_size": [3840, 2160],
+            "bbox": [480, 480, 520, 520],
+        })
+        for en in base_preds:
+            hit_en = en in ("holo4_27b", "mai_ui_8b")
+            base_preds[en][sid] = {
+                "id": sid,
+                "pred_x": 500.0 if hit_en else 1800.0,
+                "pred_y": 500.0 if hit_en else 1200.0,
+                "zoom_consistency": 0.70,
+            }
+        h27_map[sid] = {
+            "id": sid,
+            "fin_p1_x": 501.0,
+            "fin_p1_y": 499.0,
+            "fin_p2_x": 500.0,
+            "fin_p2_y": 500.0,
+            "fin_p2_log_odds": 2.8,
+            "clusters": [
+                {"x": 500.0, "y": 500.0, "members": ["holo4_27b", "mai_ui_8b"], "log_odds": 2.6, "p_yes": 0.93},
+                {"x": 1800.0, "y": 1200.0, "members": ["indeed_ui_32b", "gui_owl_32b"], "log_odds": -1.4, "p_yes": 0.20},
+            ],
+        }
+
+    # Verify 6th expert MAI-UI-8B + 7 dedicated Ring-Verifier features (+7 dims over base)
+    base_names = list(base_preds.keys())
+    base_fams = {
+        "indeed_ui_32b": "qwen3_vl",
+        "gui_owl_32b": "qwen3_vl",
+        "kv_ground_8b": "qwen3_vl",
+        "holo4_27b": "qwen35",
+        "holo_08b": "qwen35",
+        "mai_ui_8b": "mai_ui",
+    }
+    X_plain, _, _, _ = extract_candidate_features(rows, base_names, base_fams, base_preds)
+    names, fams, aug_preds = build_4k_augmented_experts(rows, base_preds, h27_map, {}, base_fams=base_fams)
+    assert "mai_ui_8b" in names and fams["mai_ui_8b"] == "mai_ui"
+    assert aug_preds["holo4_27b"]["r0"]["ring_margin"] > 3.5
+    assert aug_preds["indeed_ui_32b"]["r0"]["ring_margin"] < -3.5
+
+    X_ring, _, _, _ = extract_candidate_features(rows, names, fams, aug_preds)
+    # 2 extra experts (holo4_27b_4k, holo4_27b_4k_p2) add +4 cols (one-hot + sim_to), plus +7 Ring-Verifier cols = +11
+    assert X_ring.shape[1] == X_plain.shape[1] + 4 + 7
+
+    res_ens = fit_eval_groupkfold_arbiter(
+        rows, names, fams, aug_preds, model_type="ensemble", n_splits=3, n_seeds=1, epochs=50
+    )
+    assert res_ens.accuracy >= 0.95

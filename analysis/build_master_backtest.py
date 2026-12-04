@@ -270,6 +270,16 @@ def run_master_backtest(drive_root: Path, out_dir: Path) -> dict[str, Any]:
         fams["holo_08b"] = "qwen35"
 
         exp_names = ["indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b"]
+        for opt_name, opt_fam, opt_file in (
+            ("mai_ui_8b", "mai_ui", v3_dir / "sspro1581_zoom_mai_ui_8b.jsonl"),
+            ("ui_venus_15_30b", "ui_venus_moe", v3_dir / "sspro1581_zoom_ui_venus_15_30b.jsonl"),
+        ):
+            if opt_file.exists() and opt_file.stat().st_size > 0:
+                opt_rows = _load_jsonl(opt_file)
+                if sum(1 for r in opt_rows if r.get("pred_x") is not None) >= int(0.9 * len(ref_rows)):
+                    experts_preds[opt_name] = {str(r["id"]): r for r in opt_rows}
+                    fams[opt_name] = opt_fam
+                    exp_names.append(opt_name)
         n = len(ref_rows)
 
         # Solo accuracy + per-category breakdown + 5-way oracle

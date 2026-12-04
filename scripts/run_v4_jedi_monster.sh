@@ -175,15 +175,61 @@ if [ -d "${V4_GRPO}/grpo_merged_model" ] && [ ! -d "$V4_FINAL" ]; then
     --qk-restore 0.80
 fi
 
+# 4B. Multi-Specialist Block-Wise TIES + QK-Restore 0.75 Model Soup (0 ms overhead!)
+#     Merges V4-Jedi-GRPO (balanced 6-domain Jedi+ShowUI) + V2-OPD27 (27B distillation) [+ V3-Super if ready],
+#     then empirically compares V4_FINAL vs V4_SOUP on dev_confirm.jsonl (1-pass) and promotes the strict winner!
+V4_SOUP="${CKPT_ROOT}/holo4_08b_v4_jedi_soup_qk75"
+SOUP_MODELS=("$V4_FINAL")
+SOUP_WEIGHTS=(0.55)
+if [ -d "${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75" ]; then
+  SOUP_MODELS+=("${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75")
+  SOUP_WEIGHTS+=(0.30)
+fi
+if [ -d "${CKPT_ROOT}/holo4_08b_v3_super_qk75" ]; then
+  SOUP_MODELS+=("${CKPT_ROOT}/holo4_08b_v3_super_qk75")
+  SOUP_WEIGHTS+=(0.15)
+fi
+if [ "${#SOUP_MODELS[@]}" -ge 2 ] && [ -d "$V4_FINAL" ] && [ ! -d "$V4_SOUP" ]; then
+  echo "[V4-JEDI] Stage 4B: Building Multi-Specialist TIES + QK-Restore 0.75 Soup (${SOUP_MODELS[*]})..."
+  python3 -m train.evolve_merge \
+    --base Hcompany/Holo-3.1-0.8B \
+    --models "${SOUP_MODELS[@]}" \
+    --weights "${SOUP_WEIGHTS[@]}" \
+    --mode ties --density 0.55 --qk-restore 0.75 \
+    --out-dir "$V4_SOUP"
+fi
+
+BEST_V4="$V4_FINAL"
+if [ -d "$V4_SOUP" ]; then
+  echo "[V4-JEDI] Stage 4B Gate: Head-to-head 1-pass check on dev_confirm (V4_FINAL vs V4_SOUP)..."
+  python3 -m harness.eval_fast --model "$V4_FINAL" --split dev_confirm --mode baseline --soft-digit --batch-size "$EVAL_BS" --run-id "devgate_v4_final" || true
+  python3 -m harness.eval_fast --model "$V4_SOUP"  --split dev_confirm --mode baseline --soft-digit --batch-size "$EVAL_BS" --run-id "devgate_v4_soup"  || true
+  WINNER=$(python3 - <<'PY'
+import json
+from pathlib import Path
+def acc(rid):
+    p = Path("/content/Holo-optimise/runs/evals") / rid / "report.json"
+    if not p.exists():
+        return -1.0
+    d = json.loads(p.read_text())
+    return float(d.get("accuracy", d.get("acc", -1.0)))
+a_fin, a_soup = acc("devgate_v4_final"), acc("devgate_v4_soup")
+print(f"soup" if a_soup >= a_fin and a_soup > 0 else "final")
+PY
+)
+  echo "[V4-JEDI] Stage 4B Winner on dev_confirm: ${WINNER}"
+  [ "$WINNER" = "soup" ] && BEST_V4="$V4_SOUP"
+fi
+
 # 5. Weight Surgery + Dual-Head + Full 6-Benchmark H Company Card (1-pass + fast_adaptive + full ZC!)
 V4_SURG="${CKPT_ROOT}/holo4_08b_v4_jedi_surgery"
 if [ ! -f "${V4_SURG}/surgery_report.json" ]; then
   python3 -m train.weight_surgery \
-    --model "$V4_FINAL" \
+    --model "$BEST_V4" \
     --calib-jsonl "${REPO}/data/splits/dev_confirm.jsonl" \
     --out-dir "$V4_SURG" || true
 fi
-EVAL_MODEL="$V4_FINAL"
+EVAL_MODEL="$BEST_V4"
 [ -f "${V4_SURG}/config.json" ] && EVAL_MODEL="$V4_SURG"
 
 ABS_ARGS=()

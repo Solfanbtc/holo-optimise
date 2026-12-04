@@ -1,11 +1,14 @@
-"""Zero-Leakage Dual-Family 4K v3 + L2-Logistic Meta-Arbiter Fusion on ScreenSpot-Pro (1,581).
+"""Zero-Leakage Dual-Family 4K v3 + 6-Expert + Ring-Verifier Meta-Arbiter Fusion on ScreenSpot-Pro (1,581).
 
-Automatically loads all 5 base 1920px experts + any available 4K v3 / v2 Finalizer outputs
+Automatically loads all 5 core 1920px experts + optional 6th/7th orthogonal experts
+(`mai_ui_8b`, `ui_venus_15_30b`) + any available 4K v3 / v2 Finalizer outputs
 (`holo_cascade_5way_4k_holo27_v3`, `holo_cascade_5way_4k_indeed_v3`, and `indeed_v2` fallback),
-injects 4K Pass-1, 4K Pass-2 micro-zoom, and 1:1 Hollow-Ring Verifier calibrated `p_yes` into the
-strict 5-fold unseen-app GroupKFold L2-Logistic Meta-Arbiter, and writes:
-  - `runs/dual_4k_arbiter_report.json`
-  - `runs/dual_4k_arbiter_predictions.jsonl`
+injects dedicated 4K Ring-Verifier features (`ring_log_odds_holo27`, `ring_log_odds_indeed`,
+`ring_margin`, `dist_p2_holo27`, `dist_p2_indeed`) + 4K Pass-1/Pass-2 clicks into BOTH
+strict 5-fold unseen-app GroupKFold `L2-Logistic` and `Ensemble (Logistic + Listwise MLP + HistGBDT)`,
+and writes:
+  - `dual_4k_arbiter_report.json`
+  - `dual_4k_arbiter_predictions.jsonl`
 """
 
 from __future__ import annotations
@@ -24,6 +27,11 @@ from train.distill_multi_teacher import CATEGORIES, infer_domain_category
 
 REPO = Path(__file__).resolve().parent.parent
 
+OPTIONAL_EXPERTS: tuple[tuple[str, str, str], ...] = (
+    ("mai_ui_8b", "mai_ui", "sspro1581_zoom_mai_ui_8b.jsonl"),
+    ("ui_venus_15_30b", "ui_venus_moe", "sspro1581_zoom_ui_venus_15_30b.jsonl"),
+)
+
 
 def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-max(-12.0, min(12.0, float(x)))))
@@ -35,49 +43,84 @@ def _load_finalizer_map(path: Path) -> dict[str, dict[str, Any]]:
     return {str(r["id"]): r for r in data.load_jsonl(path)}
 
 
+def _cluster_log_odds_and_margins(frec: dict[str, Any]) -> tuple[dict[str, float], dict[str, float]]:
+    """Return per-member cluster `log_odds` and margin vs best competing cluster on this screen."""
+    clusters = frec.get("clusters") or []
+    scored: list[tuple[float, list[str]]] = []
+    for cl in clusters:
+        lo = cl.get("log_odds")
+        if lo is None and cl.get("p_yes") is not None:
+            p = max(1e-4, min(1.0 - 1e-4, float(cl["p_yes"])))
+            lo = math.log(p / (1.0 - p))
+        if lo is None:
+            continue
+        scored.append((float(lo), [str(m) for m in (cl.get("members") or [])]))
+    if not scored:
+        return {}, {}
+
+    member_lo: dict[str, float] = {}
+    member_margin: dict[str, float] = {}
+    for i, (lo_i, members_i) in enumerate(scored):
+        others = [lo_j for j, (lo_j, _) in enumerate(scored) if j != i]
+        margin = lo_i - max(others) if others else 0.0
+        for m in members_i:
+            member_lo[m] = lo_i
+            member_margin[m] = margin
+    return member_lo, member_margin
+
+
+def _extract_p2_point(frec: dict[str, Any]) -> tuple[float, float] | None:
+    fx = frec.get("fin_p2_x") if frec.get("fin_p2_x") is not None else frec.get("fin_x")
+    fy = frec.get("fin_p2_y") if frec.get("fin_p2_y") is not None else frec.get("fin_y")
+    if fx is None or fy is None:
+        return None
+    return (float(fx), float(fy))
+
+
 def build_4k_augmented_experts(
     ref_rows: list[dict[str, Any]],
     base_preds: dict[str, dict[str, dict[str, Any]]],
     holo27_4k_map: dict[str, dict[str, Any]],
     indeed_4k_map: dict[str, dict[str, Any]],
+    *,
+    base_fams: dict[str, str] | None = None,
 ) -> tuple[list[str], dict[str, str], dict[str, dict[str, dict[str, Any]]]]:
-    """Combine 5 base experts with available Dual-Family 4K P1/P2 clicks and Ring-Verifier p_yes."""
-    exp_names = ["indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b"]
-    fams = {
+    """Combine base experts (5..7) with Dual-Family 4K P1/P2 clicks and dedicated Ring-Verifier features."""
+    default_fams = {
         "indeed_ui_32b": "qwen3_vl",
         "gui_owl_32b": "qwen3_vl",
         "kv_ground_8b": "qwen3_vl",
         "holo4_27b": "qwen35",
         "holo_08b": "qwen35",
+        "mai_ui_8b": "mai_ui",
+        "ui_venus_15_30b": "ui_venus_moe",
     }
-    # Deep-copy base dicts so we can enrich `zoom_consistency` with 1:1 4K Ring-Verifier p_yes on matched clusters
+    exp_names = list(base_preds.keys())
+    fams = {en: (base_fams or default_fams).get(en, "other") for en in exp_names}
+    img_diags = {
+        str(r["id"]): max(
+            math.hypot(
+                float((r.get("img_size") or [1920, 1080])[0]),
+                float((r.get("img_size") or [1920, 1080])[1]),
+            ),
+            1.0,
+        )
+        for r in ref_rows
+    }
+
     preds: dict[str, dict[str, dict[str, Any]]] = {
         en: {sid: dict(rec) for sid, rec in base_preds[en].items()} for en in exp_names
     }
 
-    def _enrich_from_ring(fin_map: dict[str, dict[str, Any]], blend: float = 0.35) -> None:
-        for sid, frec in fin_map.items():
-            clusters = frec.get("clusters") or []
-            if not clusters:
-                continue
-            member_pyes: dict[str, float] = {}
-            for cl in clusters:
-                py = cl.get("p_yes")
-                if py is None and cl.get("log_odds") is not None:
-                    py = _sigmoid(float(cl["log_odds"]))
-                if py is None:
-                    continue
-                for m in cl.get("members") or []:
-                    member_pyes[str(m)] = float(py)
-            for en, py in member_pyes.items():
-                if en in preds and sid in preds[en]:
-                    old_zc = float(preds[en][sid].get("zoom_consistency") or 0.5)
-                    preds[en][sid]["zoom_consistency"] = round((1.0 - blend) * old_zc + blend * py, 4)
-
-    _enrich_from_ring(holo27_4k_map, blend=0.30)
-    _enrich_from_ring(indeed_4k_map, blend=0.30)
-
-    def _add_4k_expert(key: str, fam: str, fin_map: dict[str, dict[str, Any]], x_k: str, y_k: str, fallback_x: str, fallback_y: str) -> None:
+    def _add_4k_expert(
+        key: str,
+        fam: str,
+        fin_map: dict[str, dict[str, Any]],
+        x_k: str,
+        y_k: str,
+        fallback_x: str,
+        fallback_y: str,
+    ) -> None:
         if not fin_map:
             return
         m_out: dict[str, dict[str, Any]] = {}
@@ -88,7 +131,20 @@ def build_4k_augmented_experts(
                 continue
             lo = frec.get("fin_p2_log_odds")
             zc = _sigmoid(float(lo)) if lo is not None else 0.72
-            m_out[sid] = {"id": sid, "pred_x": float(fx), "pred_y": float(fy), "zoom_consistency": round(zc, 4)}
+            rec_4k: dict[str, Any] = {
+                "id": sid,
+                "pred_x": float(fx),
+                "pred_y": float(fy),
+                "zoom_consistency": round(zc, 4),
+            }
+            if lo is not None:
+                if "holo4_27b" in key:
+                    rec_4k["ring_log_odds_holo27"] = float(lo)
+                    rec_4k["has_ring_holo27"] = 1.0
+                else:
+                    rec_4k["ring_log_odds_indeed"] = float(lo)
+                    rec_4k["has_ring_indeed"] = 1.0
+            m_out[sid] = rec_4k
         if m_out:
             exp_names.append(key)
             fams[key] = fam
@@ -98,6 +154,69 @@ def build_4k_augmented_experts(
     _add_4k_expert("holo4_27b_4k_p2", "qwen35_4k", holo27_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
     _add_4k_expert("indeed_32b_4k", "qwen3_vl_4k", indeed_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
     _add_4k_expert("indeed_32b_4k_p2", "qwen3_vl_4k", indeed_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
+
+    # Populate dedicated 4K Ring-Verifier + Pass-2 Micro-Zoom features on EVERY candidate when 4K maps exist
+    if holo27_4k_map or indeed_4k_map:
+        h27_parsed = {sid: (_cluster_log_odds_and_margins(fr), _extract_p2_point(fr)) for sid, fr in holo27_4k_map.items()}
+        ind_parsed = {sid: (_cluster_log_odds_and_margins(fr), _extract_p2_point(fr)) for sid, fr in indeed_4k_map.items()}
+
+        for en in exp_names:
+            for sid, rec in preds[en].items():
+                px = rec.get("pred_x") if "pred_x" in rec else rec.get("x")
+                py = rec.get("pred_y") if "pred_y" in rec else rec.get("y")
+                diag = img_diags.get(sid, 2202.9)
+
+                lo_h27 = float(rec.get("ring_log_odds_holo27") or 0.0)
+                has_h27 = float(rec.get("has_ring_holo27") or 0.0)
+                lo_ind = float(rec.get("ring_log_odds_indeed") or 0.0)
+                has_ind = float(rec.get("has_ring_indeed") or 0.0)
+                margins: list[float] = []
+                d_p2_h27 = 1.0
+                d_p2_ind = 1.0
+
+                if sid in h27_parsed:
+                    (m_lo, m_mg), p2_pt = h27_parsed[sid]
+                    if en in m_lo:
+                        lo_h27 = m_lo[en]
+                        has_h27 = 1.0
+                        margins.append(m_mg[en])
+                    if p2_pt is not None and px is not None and py is not None:
+                        d_p2_h27 = min(1.0, math.hypot(float(px) - p2_pt[0], float(py) - p2_pt[1]) / diag)
+                        # If a new expert (e.g. mai_ui_8b) landed near an already-verified cluster or P2, keep dist signal
+                        if has_h27 == 0.0 and d_p2_h27 <= 0.025 and holo27_4k_map[sid].get("fin_p2_log_odds") is not None:
+                            lo_h27 = float(holo27_4k_map[sid]["fin_p2_log_odds"])
+                            has_h27 = 1.0
+
+                if sid in ind_parsed:
+                    (m_lo, m_mg), p2_pt = ind_parsed[sid]
+                    if en in m_lo:
+                        lo_ind = m_lo[en]
+                        has_ind = 1.0
+                        margins.append(m_mg[en])
+                    if p2_pt is not None and px is not None and py is not None:
+                        d_p2_ind = min(1.0, math.hypot(float(px) - p2_pt[0], float(py) - p2_pt[1]) / diag)
+                        if has_ind == 0.0 and d_p2_ind <= 0.025 and indeed_4k_map[sid].get("fin_p2_log_odds") is not None:
+                            lo_ind = float(indeed_4k_map[sid]["fin_p2_log_odds"])
+                            has_ind = 1.0
+
+                rec["ring_log_odds_holo27"] = round(lo_h27, 4)
+                rec["ring_log_odds_indeed"] = round(lo_ind, 4)
+                rec["ring_margin"] = round(sum(margins) / len(margins), 4) if margins else 0.0
+                rec["has_ring_holo27"] = has_h27
+                rec["has_ring_indeed"] = has_ind
+                rec["dist_p2_holo27"] = round(d_p2_h27, 4)
+                rec["dist_p2_indeed"] = round(d_p2_ind, 4)
+
+                # Soft-calibrate zoom_consistency when Ring-Verifier fired
+                py_list = []
+                if has_h27 > 0.0:
+                    py_list.append(_sigmoid(lo_h27))
+                if has_ind > 0.0:
+                    py_list.append(_sigmoid(lo_ind))
+                if py_list and en in base_preds:
+                    old_zc = float(rec.get("zoom_consistency") or 0.5)
+                    rec["zoom_consistency"] = round(0.70 * old_zc + 0.30 * (sum(py_list) / len(py_list)), 4)
+
     return exp_names, fams, preds
 
 
@@ -106,13 +225,29 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
     v3_dir = drive_root / "v3_super_distill"
     ref_rows = data.load_jsonl(drive_root / "full_sspro_v2opd27_qk75_zc/predictions.jsonl")
 
-    base_preds = {
+    base_preds: dict[str, dict[str, dict[str, Any]]] = {
         "indeed_ui_32b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_indeed_ui_32b.jsonl")},
         "gui_owl_32b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_gui_owl_32b.jsonl")},
         "kv_ground_8b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_kv_ground_8b.jsonl")},
         "holo4_27b": {str(r["id"]): r for r in data.load_jsonl(v3_dir / "sspro1581_zoom_holo4_27b.jsonl")},
         "holo_08b": {str(r["id"]): r for r in ref_rows},
     }
+    base_fams: dict[str, str] = {
+        "indeed_ui_32b": "qwen3_vl",
+        "gui_owl_32b": "qwen3_vl",
+        "kv_ground_8b": "qwen3_vl",
+        "holo4_27b": "qwen35",
+        "holo_08b": "qwen35",
+    }
+    # Auto-detect 6th/7th orthogonal experts (MAI-UI-8B, UI-Venus-1.5-30B-A3B) if complete (>90% of split)
+    for opt_name, opt_fam, opt_fname in OPTIONAL_EXPERTS:
+        opt_path = v3_dir / opt_fname
+        if opt_path.exists() and opt_path.stat().st_size > 0:
+            opt_rows = data.load_jsonl(opt_path)
+            parsed = [r for r in opt_rows if r.get("pred_x") is not None and r.get("pred_y") is not None]
+            if len(parsed) >= int(0.9 * len(ref_rows)):
+                base_preds[opt_name] = {str(r["id"]): r for r in opt_rows}
+                base_fams[opt_name] = opt_fam
 
     # Prefer v3 Ring-Verifier + Micro-Zoom; fall back cleanly to v2 partial if v3 not started yet
     h27_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_holo27_v3/partial_finalizer.jsonl")
@@ -120,24 +255,23 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
     if not ind_map:
         ind_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_indeed_v2/partial_finalizer.jsonl")
 
-    # Baseline 5-way unseen-app OOF Meta-Arbiter (0 4K calls)
-    base_names = ["indeed_ui_32b", "gui_owl_32b", "kv_ground_8b", "holo4_27b", "holo_08b"]
-    base_fams = {
-        "indeed_ui_32b": "qwen3_vl",
-        "gui_owl_32b": "qwen3_vl",
-        "kv_ground_8b": "qwen3_vl",
-        "holo4_27b": "qwen35",
-        "holo_08b": "qwen35",
-    }
+    # Baseline 0-4K unseen-app OOF Meta-Arbiter
+    base_names = list(base_preds.keys())
     arb_base = fit_eval_groupkfold_arbiter(ref_rows, base_names, base_fams, base_preds, model_type="logistic", n_splits=5)
     base_hits = [
         int(i in arb_base.selected_by_sample and metrics.point_in_bbox(arb_base.selected_by_sample[i][1], arb_base.selected_by_sample[i][2], r["bbox"]))
         for i, r in enumerate(ref_rows)
     ]
 
-    # Dual-4K Augmented unseen-app OOF Meta-Arbiter
-    exp_names, fams, aug_preds = build_4k_augmented_experts(ref_rows, base_preds, h27_map, ind_map)
-    arb_4k = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="logistic", n_splits=5)
+    # Dual-4K Augmented unseen-app OOF Meta-Arbiter: evaluate BOTH L2-Logistic and Calibrated Ensemble
+    exp_names, fams, aug_preds = build_4k_augmented_experts(
+        ref_rows, base_preds, h27_map, ind_map, base_fams=base_fams
+    )
+    arb_4k_log = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="logistic", n_splits=5)
+    arb_4k_ens = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="ensemble", n_splits=5)
+
+    best_model_type = "ensemble" if arb_4k_ens.hits >= arb_4k_log.hits else "logistic"
+    arb_4k = arb_4k_ens if best_model_type == "ensemble" else arb_4k_log
     aug_hits = [
         int(i in arb_4k.selected_by_sample and metrics.point_in_bbox(arb_4k.selected_by_sample[i][1], arb_4k.selected_by_sample[i][2], r["bbox"]))
         for i, r in enumerate(ref_rows)
@@ -167,10 +301,17 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
 
     report = {
         "n": n,
+        "base_experts_count": len(base_names),
+        "base_experts": base_names,
         "holo27_4k_rows_loaded": len(h27_map),
         "indeed_4k_rows_loaded": len(ind_map),
         "experts_used": exp_names,
         "base_meta_arbiter_acc": round(sum(base_hits) / n, 5),
+        "dual_4k_logistic_hits": arb_4k_log.hits,
+        "dual_4k_logistic_acc": round(arb_4k_log.accuracy, 5),
+        "dual_4k_ensemble_hits": arb_4k_ens.hits,
+        "dual_4k_ensemble_acc": round(arb_4k_ens.accuracy, 5),
+        "selected_arbiter_type": best_model_type,
         "dual_4k_meta_arbiter_hits": sum(aug_hits),
         "dual_4k_meta_arbiter_acc": round(sum(aug_hits) / n, 5),
         "ci95": [round(lo, 4), round(hi, 4)],

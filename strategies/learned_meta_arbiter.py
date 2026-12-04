@@ -42,6 +42,11 @@ def extract_candidate_features(
         (X [N_cands, D], y [N_cands], app_groups [N_cands], meta [(sample_idx, expert, x, y)])
     """
     n_exp = len(expert_names)
+    use_ring_features = any(
+        ("has_ring_holo27" in rec or "has_ring_indeed" in rec)
+        for en in expert_names
+        for rec in expert_preds[en].values()
+    )
     X_rows: list[list[float]] = []
     y_rows: list[int] = []
     groups: list[str] = []
@@ -119,6 +124,17 @@ def extract_candidate_features(
                 + kde_cf
                 + sim_to
             )
+            if use_ring_features:
+                rec_en = expert_preds[en].get(sid) or {}
+                base_feat = base_feat + [
+                    float(rec_en.get("ring_log_odds_holo27") or 0.0),
+                    float(rec_en.get("ring_log_odds_indeed") or 0.0),
+                    float(rec_en.get("ring_margin") or 0.0),
+                    float(rec_en.get("has_ring_holo27") or 0.0),
+                    float(rec_en.get("has_ring_indeed") or 0.0),
+                    float(rec_en.get("dist_p2_holo27") if rec_en.get("dist_p2_holo27") is not None else 1.0),
+                    float(rec_en.get("dist_p2_indeed") if rec_en.get("dist_p2_indeed") is not None else 1.0),
+                ]
             raw_cands.append((e_idx, en, p, base_feat, kde_s[1], kde_cf[1]))
 
         if not raw_cands:
@@ -262,6 +278,55 @@ def fit_eval_groupkfold_arbiter(
                 opt.step()
             with torch.no_grad():
                 oof[va] = torch.sigmoid(lin(Xva).squeeze(-1)).numpy()
+        elif model_type == "ensemble":
+            # Strictly leak-free fold ensemble: L2-Logistic + Multi-Seed Listwise MLP (+ optional HistGBDT)
+            torch.manual_seed(seed + f)
+            lin = nn.Linear(X.shape[1], 1)
+            opt_l = torch.optim.AdamW(lin.parameters(), lr=2e-2, weight_decay=0.5)
+            for _ in range(epochs):
+                opt_l.zero_grad()
+                loss = _listwise_bce_loss(lin(Xtr).squeeze(-1), ytr, str_t, listwise_weight=0.0)
+                loss.backward()
+                opt_l.step()
+            with torch.no_grad():
+                p_log = torch.sigmoid(lin(Xva).squeeze(-1)).numpy()
+
+            p_mlp = np.zeros(int(va.sum()), dtype=np.float64)
+            for sd_i in range(n_seeds):
+                torch.manual_seed(seed + sd_i * 31 + f * 7)
+                net = _build_mlp(X.shape[1])
+                opt_m = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=5e-2)
+                net.train()
+                for _ in range(epochs):
+                    opt_m.zero_grad()
+                    loss = _listwise_bce_loss(net(Xtr).squeeze(-1), ytr, str_t, listwise_weight=0.35)
+                    loss.backward()
+                    opt_m.step()
+                net.eval()
+                with torch.no_grad():
+                    p_mlp += torch.sigmoid(net(Xva).squeeze(-1)).numpy() / float(n_seeds)
+
+            p_gbdt = None
+            try:
+                from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore[import-not-found]
+
+                gbdt = HistGradientBoostingClassifier(
+                    max_depth=3,
+                    max_iter=120,
+                    learning_rate=0.05,
+                    l2_regularization=2.0,
+                    min_samples_leaf=30,
+                    random_state=seed + f,
+                )
+                gbdt.fit(X[tr], y[tr].astype(np.int32))
+                p_gbdt = gbdt.predict_proba(X[va])[:, 1]
+            except Exception:
+                p_gbdt = None
+
+            if p_gbdt is not None:
+                oof[va] = 0.50 * p_log + 0.25 * p_mlp + 0.25 * p_gbdt
+            else:
+                oof[va] = 0.65 * p_log + 0.35 * p_mlp
         else:
             preds_fold = np.zeros(int(va.sum()), dtype=np.float64)
             for sd_i in range(n_seeds):

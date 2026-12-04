@@ -92,7 +92,28 @@ if [ ! -f "${OUT_IND}/report.json" ]; then
   rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
 fi
 
-# 1C: Bonus Soft-Digit teachers #5 (MAI-UI-8B) & #6 (fixed UI-Venus-1.5-30B-A3B MoE)
+# 1C_SSPRO: 6th Orthogonal Expert (Tongyi-MAI/MAI-UI-8B, native bf16, ~20 min) on FULL ScreenSpot-Pro (1,581)!
+MAI_SSPRO="${V3_DIR}/sspro1581_zoom_mai_ui_8b.jsonl"
+if [ ! -f "$MAI_SSPRO" ] || [ "$(wc -l < "$MAI_SSPRO")" -lt 1581 ]; then
+  echo "[A100-1] 1C_SSPRO. Evaluating 6th orthogonal expert MAI-UI-8B on full ScreenSpot-Pro (1,581, zoom-in, 25-row auto-resume)..."
+  rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
+  python3 -m train.distill_multi_teacher label \
+    --teacher mai_ui_8b \
+    --input "${REPO}/data/splits/test/screenspot_pro.jsonl" \
+    --out "$MAI_SSPRO" \
+    --max-samples 1581 \
+    --eval-split \
+    --zoom-in
+  rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
+fi
+
+# 1D: Run zero-leakage unseen-app GroupKFold Dual-4K + 6-Expert Ring-Verifier Meta-Arbiter Fusion!
+echo "[A100-1] 1D. Running Dual-4K + 6-Expert Ring-Verifier Meta-Arbiter Fusion -> ${DRIVE}/dual_4k_arbiter_final..."
+python3 -m analysis.fuse_dual_4k_arbiter \
+  --drive-root "$DRIVE" \
+  --out-dir "${DRIVE}/dual_4k_arbiter_final" || true
+
+# 1E: Bonus Soft-Digit teachers #5 (MAI-UI-8B) & #6 (UI-Venus-1.5-30B-A3B MoE) on training pool
 if [ ! -f "${LOCAL_POOL}/train.jsonl" ]; then
   python3 -m train.data_builder \
     --out-dir "$LOCAL_POOL" --max-samples 0 \
