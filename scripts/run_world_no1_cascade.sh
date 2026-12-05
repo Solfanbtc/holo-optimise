@@ -69,22 +69,24 @@ run_native_expert() {
     --out-dir "${DRIVE}/dual_4k_arbiter_final" || true
 }
 
-# 1. KV-Ground-8B (native 4K/2560px, official target ~80.5% solo! Fits on T4 4-bit AND L4/A100/H100 bf16!)
+# 1. KV-Ground-8B (native 4K/2560px, already 1581/1581 = 78.81% on Drive -> auto-skipped!)
 run_native_expert "kv_ground_8b"
 
-# 2. MAI-UI-8B (orthogonal Tongyi-MAI 8B lineage! Fits on T4 4-bit AND L4/A100/H100 bf16!)
+if [ "$VRAM_GB" -ge 22 ]; then
+  # 2. PRIORITY #1 ON L4/A100/H100: Indeed-UI-32B (~45 min in FULL bf16 on A100, target ~82.7% solo -> WORLD #1!)
+  run_native_expert "indeed_ui_32b"
+
+  # 3. PRIORITY #2 ON L4/A100/H100: GUI-Owl-1.5-32B (~45 min in FULL bf16 on A100, target ~80.3% solo!)
+  run_native_expert "gui_owl_32b"
+fi
+
+# 4. Orthogonal 8B expert MAI-UI-8B (reuses existing sspro1581_native_mai_ui_8b.jsonl progress on Drive!)
 run_native_expert "mai_ui_8b"
 
 if [ "$VRAM_GB" -lt 22 ]; then
-  echo "[WORLD-NO1] T4 (${VRAM_GB} GB) detected: 8B native experts + Meta-Arbiter DONE! Switch to L4/A100/H100 for 32B experts."
+  echo "[WORLD-NO1] T4 (${VRAM_GB} GB) detected: 8B experts + Meta-Arbiter DONE! Switch to L4/A100/H100 for 32B World #1 strike."
   exit 0
 fi
-
-# 3. Indeed-UI-32B (~45 min on A100/H100 in FULL bf16, official target ~82.7% solo!)
-run_native_expert "indeed_ui_32b"
-
-# 4. GUI-Owl-1.5-32B (~45 min on A100/H100 in FULL bf16, official target ~80.3% solo!)
-run_native_expert "gui_owl_32b"
 
 # 5. Targeted Holo4-27B 4K v4 Ring-Verifier ONLY on the remaining disagreements of the Native Dream Team!
 OUT_V4="${DRIVE}/holo_cascade_native_4k_holo27_v4"
