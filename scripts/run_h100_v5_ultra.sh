@@ -314,7 +314,7 @@ eval_and_copy "v5_ultra_sspro1581_fast_adaptive_dh_rto" \
   --soft-digit --deltanet-roll --dual-head "$DUAL_HEAD_DIR/dual_head.pt" --resize-to-origin --batch-size 4
 eval_and_copy "v5_ultra_sspro1581_zc_dh_rto" \
   --split screenspot_pro --allow-test --mode zoom_consistency \
-  --soft-digit --toolbar-carving --deltanet-roll --dual-head "$DUAL_HEAD_DIR/dual_head.pt" --resize-to-origin --batch-size 4
+  --soft-digit --deltanet-roll --dual-head "$DUAL_HEAD_DIR/dual_head.pt" --resize-to-origin --batch-size 4
 
 # 2. OSWorld-G FULL (470): 1-pass + fast_adaptive(Dual-Head + RTO)
 eval_and_copy "v5_ultra_oswg470_1pass" \
