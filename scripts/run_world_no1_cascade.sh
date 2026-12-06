@@ -78,6 +78,9 @@ if [ "$VRAM_GB" -ge 22 ]; then
 
   # 3. PRIORITY #2 ON L4/A100/H100: GUI-Owl-1.5-32B (~45 min in FULL bf16 on A100, target ~80.3% solo!)
   run_native_expert "gui_owl_32b"
+
+  # 4. PRIORITY #3 ON L4/A100/H100: Holo4-27B (orthogonal Qwen3.5 family at native 4K + resize_to_origin=True!)
+  run_native_expert "holo4_27b"
 fi
 
 # 4. Orthogonal 8B expert MAI-UI-8B (reuses existing sspro1581_native_mai_ui_8b.jsonl progress on Drive!)

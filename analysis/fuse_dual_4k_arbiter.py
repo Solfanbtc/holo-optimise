@@ -31,6 +31,7 @@ OPTIONAL_EXPERTS: tuple[tuple[str, str, str], ...] = (
     ("indeed_ui_32b_native", "qwen3_vl_native", "sspro1581_native_indeed_ui_32b.jsonl"),
     ("kv_ground_8b_native", "qwen3_vl_native", "sspro1581_native_kv_ground_8b.jsonl"),
     ("gui_owl_32b_native", "qwen3_vl_native", "sspro1581_native_gui_owl_32b.jsonl"),
+    ("holo4_27b_native", "qwen35_native", "sspro1581_native_holo4_27b.jsonl"),
     ("mai_ui_8b_native", "mai_ui_native", "sspro1581_native_mai_ui_8b.jsonl"),
     ("mai_ui_8b", "mai_ui", "sspro1581_zoom_mai_ui_8b.jsonl"),
     ("ui_venus_15_30b", "ui_venus_moe", "sspro1581_zoom_ui_venus_15_30b.jsonl"),
