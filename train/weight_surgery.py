@@ -160,16 +160,19 @@ def run_self_validating_surgery(
     if len(calib_rows) < 10 or len(val_rows) < 10:
         raise ValueError(f"Need >= 20 rows in {calib_jsonl}, got {len(rows)}")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = (
-        torch.bfloat16
-        if (device == "cuda" and torch.cuda.is_bf16_supported())
-        else (torch.float16 if device == "cuda" else torch.float32)
-    )
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    if device == "cuda":
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    elif device == "mps":
+        dtype = torch.bfloat16
+    else:
+        dtype = torch.float32
     processor = AutoProcessor.from_pretrained(model_id)
     model = AutoModelForImageTextToText.from_pretrained(
-        model_id, dtype=dtype, device_map="auto" if device == "cuda" else None, attn_implementation="sdpa"
+        model_id, dtype=dtype, device_map="auto" if device == "cuda" else None, attn_implementation="sdpa", use_kernels=False
     )
+    if device == "mps":
+        model = model.to(device)
     model.eval()
 
     n_layers = int(

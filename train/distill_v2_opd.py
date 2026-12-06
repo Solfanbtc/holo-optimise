@@ -607,13 +607,15 @@ def train_opd_v2(
     if not rows:
         raise RuntimeError(f"Empty training dataset: {train_jsonl}")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     # On Turing GPUs (Tesla T4, sm_75), float16 unlocks O(N) Memory-Efficient SDPA instead of 9 GiB math fallback!
-    dtype = (
-        torch.bfloat16
-        if (device == "cuda" and torch.cuda.is_bf16_supported())
-        else (torch.float16 if device == "cuda" else torch.float32)
-    )
+    # On Apple Silicon (M5 MPS), native bfloat16 avoids fp16 underflow and runs at full unified-memory speed!
+    if device == "cuda":
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    elif device == "mps":
+        dtype = torch.bfloat16
+    else:
+        dtype = torch.float32
 
     processor = AutoProcessor.from_pretrained(student_id)
     has_live_teacher = bool(teacher_id and teacher_id.strip().lower() not in {"none", "offline"})
@@ -644,8 +646,15 @@ def train_opd_v2(
             flush=True,
         )
 
-    print(f"[opd_v2] Loading student with full Qwen3.5 DeltaNet + Vision PatchMerger LoRA: {student_id} ...", flush=True)
-    base_student = AutoModelForImageTextToText.from_pretrained(student_id, dtype=dtype, device_map="auto" if device == "cuda" else None)
+    print(f"[opd_v2] Loading student with full Qwen3.5 DeltaNet + Vision PatchMerger LoRA: {student_id} (device={device}, dtype={dtype}) ...", flush=True)
+    base_student = AutoModelForImageTextToText.from_pretrained(
+        student_id,
+        dtype=dtype,
+        device_map="auto" if device == "cuda" else None,
+        use_kernels=False,
+    )
+    if device == "mps":
+        base_student = base_student.to(device)
     base_student.gradient_checkpointing_enable()
     base_student.enable_input_require_grads()
 

@@ -354,20 +354,23 @@ def run_fast_eval(
         indices = sorted(rng.sample(range(len(rows)), limit))
         rows = [rows[i] for i in indices]
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = (
-        torch.bfloat16
-        if (device == "cuda" and torch.cuda.is_bf16_supported())
-        else (torch.float16 if device == "cuda" else torch.float32)
-    )
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    if device == "cuda":
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    elif device == "mps":
+        dtype = torch.bfloat16
+    else:
+        dtype = torch.float32
     if device == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
     processor = AutoProcessor.from_pretrained(model_id)
     model = AutoModelForImageTextToText.from_pretrained(
-        model_id, dtype=dtype, device_map="auto" if device == "cuda" else None
+        model_id, dtype=dtype, device_map="auto" if device == "cuda" else None, use_kernels=False
     )
+    if device == "mps":
+        model = model.to(device)
     has_abstention = False
     if abstention_lora:
         from peft import PeftModel

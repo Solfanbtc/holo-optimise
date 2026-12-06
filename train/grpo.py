@@ -165,17 +165,25 @@ def train_grpo(
     if not rows:
         raise RuntimeError(f"Empty training dataset: {train_jsonl}")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = (torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if device == "cuda" else torch.float32
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    if device == "cuda":
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    elif device == "mps":
+        dtype = torch.bfloat16
+    else:
+        dtype = torch.float32
 
     processor = AutoProcessor.from_pretrained(model_id)
     base_model = AutoModelForImageTextToText.from_pretrained(
         model_id,
         dtype=dtype,
         device_map="auto" if device == "cuda" else None,
+        use_kernels=False,
     )
+    if device == "mps":
+        base_model = base_model.to(device)
     vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if device == "cuda" else 0.0
-    if device == "cuda" and vram_gb < 45.0:
+    if device == "mps" or (device == "cuda" and vram_gb < 45.0):
         base_model.gradient_checkpointing_enable()
         base_model.enable_input_require_grads()
     lora_cfg = LoraConfig(
