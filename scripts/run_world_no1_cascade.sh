@@ -60,13 +60,13 @@ run_native_expert() {
       --zoom-in \
       --native-qwen3vl
     rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
+    echo "[WORLD-NO1] Re-running strict unseen-app GroupKFold Meta-Arbiter after ${tkey}..."
+    python3 -m analysis.fuse_dual_4k_arbiter \
+      --drive-root "$DRIVE" \
+      --out-dir "${DRIVE}/dual_4k_arbiter_final" || true
   else
-    echo "[WORLD-NO1] ${tkey} already complete ($(wc -l < "$out_jsonl") lines)."
+    echo "[WORLD-NO1] ${tkey} already complete ($(wc -l < "$out_jsonl") lines) -> skipping directly!"
   fi
-  echo "[WORLD-NO1] Re-running strict unseen-app GroupKFold Meta-Arbiter after ${tkey}..."
-  python3 -m analysis.fuse_dual_4k_arbiter \
-    --drive-root "$DRIVE" \
-    --out-dir "${DRIVE}/dual_4k_arbiter_final" || true
 }
 
 # 1. KV-Ground-8B (native 4K/2560px, already 1581/1581 = 78.81% on Drive -> auto-skipped!)
