@@ -18,6 +18,7 @@ from PIL import Image
 from harness import data, metrics, models
 from strategies.adaptive_zoom import _downscale
 from strategies.baseline import SYSTEM_PROMPT
+from strategies.trained_zoom import compute_crop_box
 from train import augment
 
 
@@ -74,13 +75,22 @@ def grpo_reward(
     format_bonus: float = 0.1,
     center_bonus: float = 0.15,
     reward_mode: str = "gaussian",
+    edge_safety_bonus: float = 0.0,
 ) -> float:
-    """Composite reward: GUI-G2 adaptive Gaussian (default) or legacy click_reward + format bonus."""
+    """Composite reward: GUI-G2 adaptive Gaussian (default) + optional interior edge-safety bonus + format bonus."""
     x, y = models.parse_coordinates(text, img_size[0], img_size[1])
     if x is None or y is None:
         return 0.0
     if reward_mode == "gaussian":
         r_click = gaussian_point_reward(x, y, bbox, img_size)
+        if edge_safety_bonus > 0.0 and metrics.point_in_bbox(x, y, bbox):
+            bw = max(float(bbox[2] - bbox[0]), 1.0)
+            bh = max(float(bbox[3] - bbox[1]), 1.0)
+            cx = 0.5 * (float(bbox[0]) + float(bbox[2]))
+            cy = 0.5 * (float(bbox[1]) + float(bbox[3]))
+            # Reward clicks sitting cleanly inside the inner 50% core rather than 1-2px from bbox edges.
+            if abs(x - cx) <= 0.25 * bw and abs(y - cy) <= 0.25 * bh:
+                r_click += edge_safety_bonus
     else:
         r_click = metrics.click_reward(x, y, bbox, img_size)
         if metrics.point_in_bbox(x, y, bbox):
@@ -97,6 +107,45 @@ def grpo_reward(
     except json.JSONDecodeError:
         pass
     return float(r_click + (format_bonus if valid_json else 0.0))
+
+
+def zoom_capture_reward(
+    text: str,
+    bbox: list[int],
+    img_size: list[int],
+    *,
+    crop_ratio: float = 0.50,
+    margin_frac: float = 0.06,
+) -> float:
+    """Coarse-step RLVR reward for 2-step self-zoom: rewards placing the target cleanly inside the 0.5x crop."""
+    x, y = models.parse_coordinates(text, img_size[0], img_size[1])
+    if x is None or y is None:
+        return 0.0
+    w, h = int(img_size[0]), int(img_size[1])
+    bx1, by1, bx2, by2 = compute_crop_box(x, y, w, h, crop_ratio=crop_ratio)
+    cw, ch = max(float(bx2 - bx1), 1.0), max(float(by2 - by1), 1.0)
+    cx = 0.5 * (float(bbox[0]) + float(bbox[2]))
+    cy = 0.5 * (float(bbox[1]) + float(bbox[3]))
+    captured = (bx1 + margin_frac * cw <= cx <= bx2 - margin_frac * cw) and (
+        by1 + margin_frac * ch <= cy <= by2 - margin_frac * ch
+    )
+    base_g = gaussian_point_reward(x, y, bbox, img_size)
+    return float((0.45 if captured else 0.0) + 0.55 * base_g)
+
+
+def is_hard_curriculum_row(row: dict) -> bool:
+    """Return True if a row belongs to the hard-target curriculum pool (micro-icon, top-bar, or flagged hard)."""
+    if row.get("hard_example"):
+        return True
+    bbox = row.get("bbox")
+    img_size = row.get("img_size")
+    if not bbox or not img_size or len(bbox) != 4 or len(img_size) != 2:
+        return False
+    w = max(float(img_size[0]), 1.0)
+    h = max(float(img_size[1]), 1.0)
+    area = ((float(bbox[2]) - float(bbox[0])) * (float(bbox[3]) - float(bbox[1]))) / (w * h)
+    cy = 0.5 * (float(bbox[1]) + float(bbox[3])) / h
+    return area <= 0.0018 or cy < 0.14
 
 
 def group_advantages(rewards: list[float]) -> list[float]:
@@ -149,6 +198,10 @@ def train_grpo(
     lora_alpha: int = 64,
     max_image_edge: int = 1920,
     zoom_crop_prob: float = 0.45,
+    two_step_zoom_prob: float = 0.0,
+    curriculum: bool = False,
+    edge_safety_bonus: float = 0.0,
+    use_kernels: bool = False,
     advantage_mode: str = "rloo",
     save_every: int = 100,
     merge_and_save: bool = True,
@@ -164,6 +217,8 @@ def train_grpo(
     rows = data.load_jsonl(train_jsonl)
     if not rows:
         raise RuntimeError(f"Empty training dataset: {train_jsonl}")
+    hard_pool = [r for r in rows if is_hard_curriculum_row(r)] or rows
+    online_miss_queue: list[dict] = []
 
     device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     if device == "cuda":
@@ -178,7 +233,7 @@ def train_grpo(
         model_id,
         dtype=dtype,
         device_map="auto" if device == "cuda" else None,
-        use_kernels=False,
+        use_kernels=bool(use_kernels and device == "cuda"),
     )
     if device == "mps":
         base_model = base_model.to(device)
@@ -201,20 +256,98 @@ def train_grpo(
     )
     model = get_peft_model(base_model, lora_cfg)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(max_steps, 1), eta_min=lr * 0.1)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     mean_rewards: list[float] = []
     skipped_zero_var = 0
+    two_step_count = 0
 
     for step in range(1, max_steps + 1):
-        row = rows[(step - 1) % len(rows)]
+        # Dynamic difficulty curriculum + online hard-example replay queue (V5-ULTRA)
+        progress = float(step) / float(max(max_steps, 1))
+        if curriculum and progress > 0.35:
+            pick_u = rng.random()
+            if online_miss_queue and pick_u < 0.30:
+                row = online_miss_queue.pop(0)
+            elif pick_u < 0.75:
+                row = rng.choice(hard_pool)
+            else:
+                row = rows[(step - 1) % len(rows)]
+        else:
+            row = rows[(step - 1) % len(rows)]
         if step % len(rows) == 1:
             rng.shuffle(rows)
 
         with Image.open(row["image_path"]) as im:
             raw_im = im.convert("RGB")
         step_bbox = list(row["bbox"])
-        if zoom_crop_prob > 0.0 and rng.random() < zoom_crop_prob:
+        orig_w, orig_h = raw_im.size
+        do_two_step = (
+            two_step_zoom_prob > 0.0
+            and max(orig_w, orig_h) >= 1200
+            and rng.random() < two_step_zoom_prob
+        )
+        if do_two_step:
+            # Stage A (Pass-1 Coarse): let current policy predict where to zoom!
+            coarse_im = _downscale(raw_im, max_image_edge)
+            c_msgs = [
+                {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": coarse_im},
+                        {"type": "text", "text": f"Locate the UI element for: {row['instruction']}"},
+                    ],
+                },
+            ]
+            try:
+                c_in = processor.apply_chat_template(
+                    c_msgs, enable_thinking=False, tokenize=True,
+                    add_generation_prompt=True, return_dict=True, return_tensors="pt",
+                )
+            except TypeError:
+                c_in = processor.apply_chat_template(
+                    c_msgs, tokenize=True, add_generation_prompt=True,
+                    return_dict=True, return_tensors="pt",
+                )
+            c_in = {k: v.to(device) if hasattr(v, "to") else v for k, v in c_in.items()}
+            c_plen = int(c_in["input_ids"].shape[-1])
+            model.eval()
+            with torch.inference_mode():
+                c_seq = model.generate(
+                    **c_in, max_new_tokens=18, do_sample=True, temperature=0.5,
+                    stop_strings=["}"], tokenizer=processor.tokenizer,
+                )
+            c_txt = processor.decode(c_seq[0, c_plen:], skip_special_tokens=True).strip()
+            p1x, p1y = models.parse_coordinates(c_txt, orig_w, orig_h)
+            if p1x is not None and p1y is not None:
+                bx1, by1, bx2, by2 = compute_crop_box(p1x, p1y, orig_w, orig_h, crop_ratio=0.50)
+                gt_cx = 0.5 * (float(step_bbox[0]) + float(step_bbox[2]))
+                gt_cy = 0.5 * (float(step_bbox[1]) + float(step_bbox[3]))
+                if bx1 <= gt_cx <= bx2 and by1 <= gt_cy <= by2:
+                    # Policy captured target -> train Stage B on its EXACT 0.5x resize_to_origin crop!
+                    crop = raw_im.crop((bx1, by1, bx2, by2))
+                    cw, ch = crop.size
+                    up_scale = min(float(orig_w) / max(cw, 1), float(orig_h) / max(ch, 1), max_image_edge / max(cw, ch, 1))
+                    image = (
+                        crop.resize((max(32, int(round(cw * up_scale))), max(32, int(round(ch * up_scale)))), Image.Resampling.LANCZOS)
+                        if up_scale > 1.05
+                        else crop
+                    )
+                    step_bbox = data.clamp_xyxy(
+                        [step_bbox[0] - bx1, step_bbox[1] - by1, step_bbox[2] - bx1, step_bbox[3] - by1], cw, ch
+                    )
+                    step_img_size = [cw, ch]
+                    two_step_count += 1
+                else:
+                    # Policy missed capture -> train Pass-1 full screen with zoom-capture shaping!
+                    image = coarse_im
+                    step_img_size = list(row["img_size"])
+            else:
+                image = coarse_im
+                step_img_size = list(row["img_size"])
+        elif zoom_crop_prob > 0.0 and rng.random() < zoom_crop_prob:
             raw_im, step_bbox = augment.synthetic_zoom_crop(raw_im, step_bbox, rng, min_scale=0.38, max_scale=0.55)
             # 2.0x Lanczos upscale (capped at max_image_edge) matching UpscaledZoomStrategy at inference!
             cw, ch = raw_im.size
@@ -268,9 +401,23 @@ def train_grpo(
             processor.decode(seqs[i, prompt_len:], skip_special_tokens=True).strip()
             for i in range(group_size)
         ]
-        rewards = [grpo_reward(t, step_bbox, step_img_size) for t in texts]
+        if do_two_step and step_img_size == list(row["img_size"]):
+            # Pass-1 missed zoom capture -> shape with zoom_capture_reward + exact click reward!
+            rewards = [
+                0.5 * zoom_capture_reward(t, step_bbox, step_img_size)
+                + 0.5 * grpo_reward(t, step_bbox, step_img_size, edge_safety_bonus=edge_safety_bonus)
+                for t in texts
+            ]
+        else:
+            rewards = [
+                grpo_reward(t, step_bbox, step_img_size, edge_safety_bonus=edge_safety_bonus)
+                for t in texts
+            ]
         advs = compute_advantages(rewards, mode=advantage_mode)
-        mean_rewards.append(float(np.mean(rewards)))
+        mean_r = float(np.mean(rewards))
+        mean_rewards.append(mean_r)
+        if curriculum and mean_r < 0.75 and len(online_miss_queue) < 256:
+            online_miss_queue.append(row)
 
         if all(a == 0.0 for a in advs):
             skipped_zero_var += 1
@@ -335,12 +482,14 @@ def train_grpo(
 
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
+        scheduler.step()
 
         if step % 10 == 0 or step == 1:
             avg_r = float(np.mean(mean_rewards[-20:]))
             print(
                 f"[grpo] step={step}/{max_steps} avg_reward_20={avg_r:.4f} "
-                f"loss={total_loss:.4f} zero_var_skipped={skipped_zero_var}",
+                f"loss={total_loss:.4f} two_step={two_step_count} "
+                f"miss_q={len(online_miss_queue)} zero_var_skipped={skipped_zero_var}",
                 flush=True,
             )
 
@@ -377,6 +526,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lora-alpha", type=int, default=64)
     parser.add_argument("--max-image-edge", type=int, default=1920)
     parser.add_argument("--zoom-crop-prob", type=float, default=0.45)
+    parser.add_argument("--two-step-zoom-prob", type=float, default=0.0, help="Prob of live 2-step coarse->0.5x resize_to_origin RLVR rollout")
+    parser.add_argument("--curriculum", action="store_true", help="Enable V5-ULTRA hard-target curriculum + online miss replay queue")
+    parser.add_argument("--edge-safety-bonus", type=float, default=0.0, help="Extra reward for landing inside inner 50%% core of target bbox")
+    parser.add_argument("--use-kernels", action="store_true", help="Enable FLA / causal-conv1d kernels on H100 (5x faster GatedDeltaNet)")
     parser.add_argument("--advantage-mode", choices=["rloo", "grpo"], default="rloo")
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--no-merge", action="store_true")
@@ -396,6 +549,10 @@ def main(argv: list[str] | None = None) -> int:
         lora_alpha=args.lora_alpha,
         max_image_edge=args.max_image_edge,
         zoom_crop_prob=args.zoom_crop_prob,
+        two_step_zoom_prob=args.two_step_zoom_prob,
+        curriculum=args.curriculum,
+        edge_safety_bonus=args.edge_safety_bonus,
+        use_kernels=args.use_kernels,
         advantage_mode=args.advantage_mode,
         save_every=args.save_every,
         merge_and_save=not args.no_merge,

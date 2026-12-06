@@ -38,6 +38,7 @@ from strategies.ocr_contour_snap import (
     snap_to_ocr_text,
 )
 from strategies.deltanet_scan_reversal import roll_for_deltanet_recency
+from strategies.dual_head_agreement import compute_dual_head_decision, extract_top_k_spatial_peaks
 from strategies.fast_adaptive import should_zoom_pass2, should_zoom_pass3
 from strategies.soft_digit_decoding import refine_digit_run_expected_value
 from strategies.toolbar_carving import CarvingMap, carve_for_toolbars
@@ -284,6 +285,67 @@ def _batched_sample_k(
     return grouped, in_toks, out_toks, per_item_ms
 
 
+def _load_dual_head(dual_head_path: str | Path, device: str) -> tuple[Any, dict[str, Any]]:
+    """Load frozen <1M-param GUIActorAttentionHead checkpoint (`dual_head.pt`)."""
+    import torch
+    from train.gui_actor_v2p import GUIActorAttentionHead
+
+    p = Path(dual_head_path)
+    if p.is_dir() and (p / "dual_head.pt").exists():
+        p = p / "dual_head.pt"
+    ckpt = torch.load(p, map_location="cpu")
+    head = GUIActorAttentionHead.build(d_model=int(ckpt["d_model"]), d_proj=int(ckpt["d_proj"]))
+    head.load_state_dict(ckpt["state_dict"])
+    head = head.to(device).eval()
+    meta = {
+        "spatial_merge_size": int(ckpt.get("spatial_merge_size", 2)),
+        "image_token_id": int(ckpt["image_token_id"]),
+    }
+    return head, meta
+
+
+def _predict_dual_head_peaks_batch(
+    model: Any,
+    processor: Any,
+    dual_head: Any,
+    dual_meta: dict[str, Any],
+    images: list[Image.Image],
+    instructions: list[str],
+    device: str,
+    *,
+    max_edge: int = 1280,
+) -> list[list[tuple[float, float, float]]]:
+    """Run Coordinate-Free 2D Patch Heatmap Head on Pass-1 screens (returns Top-2 spatial peaks per image)."""
+    import numpy as np
+    import torch
+    from strategies.adaptive_zoom import _downscale
+    from train.train_dual_head import resolve_merged_grid
+
+    img_tok_id = dual_meta["image_token_id"]
+    merge_sz = dual_meta["spatial_merge_size"]
+    peaks_all: list[list[tuple[float, float, float]]] = []
+    for im, instr in zip(images, instructions):
+        im_in = _downscale(im, max_edge)
+        inp, _ = _build_batch_inputs(processor, [im_in], [instr], device)
+        if "image_grid_thw" not in inp:
+            peaks_all.append([])
+            continue
+        gh, gw = resolve_merged_grid(inp["image_grid_thw"], spatial_merge_size=merge_sz)
+        with torch.inference_mode():
+            out = model(**inp, output_hidden_states=True, use_cache=False)
+            last_h = out.hidden_states[-1][0]
+            vis_mask = inp["input_ids"][0] == img_tok_id
+            patch_h = last_h[vis_mask]
+            actor_h = last_h[-1]
+            if patch_h.shape[0] != gh * gw:
+                peaks_all.append([])
+                continue
+            logits = dual_head(actor_h, patch_h)
+            hm = torch.softmax(logits.float(), dim=-1).reshape(gh, gw).detach().cpu().numpy()
+        peaks_all.append(extract_top_k_spatial_peaks(np.asarray(hm), im.size, k=2))
+    return peaks_all
+
+
 def _make_upscaled_crop(
     image: Image.Image,
     cx: float,
@@ -291,18 +353,23 @@ def _make_upscaled_crop(
     crop_ratio: float,
     upscale_factor: float,
     max_upscaled_edge: int | None = None,
+    resize_to_origin: bool = False,
 ) -> tuple[Image.Image, tuple[int, int, int, int], int, int]:
     if max_upscaled_edge is None:
         import torch
         if torch.cuda.is_available() and (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) < 20.0:
             max_upscaled_edge = 1280
         else:
-            max_upscaled_edge = 3456
+            max_upscaled_edge = 3840 if resize_to_origin else 3456
     w, h = image.size
     bx1, by1, bx2, by2 = compute_crop_box(cx, cy, w, h, crop_ratio=crop_ratio)
     crop = image.crop((bx1, by1, bx2, by2))
     cw, ch = crop.size
-    scale = min(upscale_factor, max_upscaled_edge / max(cw, ch, 1))
+    if resize_to_origin:
+        # 4x pixel-area magnification matching official KV-Ground / Indeed-UI native zoom!
+        scale = min(float(w) / max(cw, 1), float(h) / max(ch, 1), max_upscaled_edge / max(cw, ch, 1))
+    else:
+        scale = min(upscale_factor, max_upscaled_edge / max(cw, ch, 1))
     up_crop = (
         crop.resize((max(32, int(round(cw * scale))), max(32, int(round(ch * scale)))), Image.Resampling.LANCZOS)
         if (scale > 1.05 or scale < 0.99)
@@ -343,6 +410,8 @@ def run_fast_eval(
     toolbar_carving: bool = False,
     soft_digit: bool = False,
     deltanet_roll: bool = False,
+    dual_head_path: str | None = None,
+    resize_to_origin: bool = False,
 ) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -381,6 +450,10 @@ def run_fast_eval(
         model.disable_adapter_layers()
         has_abstention = True
     model.eval()
+    dual_head, dual_meta = (None, {})
+    if dual_head_path:
+        dual_head, dual_meta = _load_dual_head(dual_head_path, device)
+        print(f"[eval_fast] Loaded Dual-Head spatial heatmap from {dual_head_path}", flush=True)
 
     ocr_engine = None
     if ocr_snap:
@@ -607,28 +680,87 @@ def run_fast_eval(
                 staged_cands: list[list[tuple[float, float, int]]] = [
                     [(x, y, 0)] if (x is not None and y is not None) else [] for x, y in p1_xy
                 ]
-                # Pass 2: 0.50x crop upscaled 2.0x (or 0.42x in fast_adaptive only on uncertain/top-bar/4K screens!).
-                p2_indices = [
-                    i for i, (x, y) in enumerate(p1_xy)
-                    if x is not None and y is not None and (
-                        (mode == "zoom_consistency")
-                        or (mode == "fast_adaptive" and should_zoom_pass2(lp1[i], x, y, images[i].size, tau_fast=p1_threshold))
-                        or (mode == "zoom_consistency_quad" and lp1[i] < -0.04)
-                        or (mode not in {"zoom_consistency", "zoom_consistency_quad", "fast_adaptive"} and lp1[i] < p1_threshold)
+                # Optional Internal GroundCascade via Dual-Head 2D Heatmap vs JSON Self-Agreement!
+                dual_decisions: list[Any] = [None] * len(batch_rows)
+                if dual_head is not None:
+                    dh_peaks = _predict_dual_head_peaks_batch(
+                        model, processor, dual_head, dual_meta, images, instrs, device
                     )
-                ]
+                    for i in range(len(batch_rows)):
+                        if p1_xy[i][0] is not None and p1_xy[i][1] is not None:
+                            dual_decisions[i] = compute_dual_head_decision(
+                                dh_peaks[i], (float(p1_xy[i][0]), float(p1_xy[i][1])), images[i].size
+                            )
+
+                # Pass 2: 0.50x crop upscaled 2.0x (or 0.42x in fast_adaptive; resize_to_origin=4x area!).
+                p2_indices = []
+                for i, (x, y) in enumerate(p1_xy):
+                    if x is None or y is None:
+                        continue
+                    dd = dual_decisions[i]
+                    if mode == "fast_adaptive":
+                        # If orthogonal 2D Heatmap Head & JSON Head agree outside top-bar -> instant fast-accept!
+                        if dd is not None and dd.action == "fast_accept_dual_agree" and (float(y) / max(images[i].size[1], 1)) >= 0.14:
+                            continue
+                        if (dd is not None and dd.action == "targeted_dual_zoom") or should_zoom_pass2(lp1[i], x, y, images[i].size, tau_fast=p1_threshold):
+                            p2_indices.append(i)
+                    elif mode == "zoom_consistency":
+                        p2_indices.append(i)
+                    elif mode == "zoom_consistency_quad":
+                        if lp1[i] < -0.04 or (dd is not None and dd.action == "targeted_dual_zoom"):
+                            p2_indices.append(i)
+                    elif lp1[i] < p1_threshold:
+                        p2_indices.append(i)
+
                 for i in range(len(batch_rows)):
                     if mode in {"zoom_consistency_quad", "fast_adaptive"} and i not in p2_indices and p1_xy[i][0] is not None:
                         zc_12_list[i] = 1.0
                         zc_23_list[i] = 1.0
                 p2_crops, p2_boxes, p2_dims, p2_instrs = [], [], [], []
-                p2_scale = 0.42 if mode == "fast_adaptive" else 0.50
+                p2_scale = 0.50 if resize_to_origin else (0.42 if mode == "fast_adaptive" else 0.50)
                 for i in p2_indices:
-                    up, box, cw, ch = _make_upscaled_crop(images[i], p1_xy[i][0], p1_xy[i][1], p2_scale, 2.0)
+                    up, box, cw, ch = _make_upscaled_crop(
+                        images[i], p1_xy[i][0], p1_xy[i][1], p2_scale, 2.0, resize_to_origin=resize_to_origin
+                    )
                     p2_crops.append(up)
                     p2_boxes.append(box)
                     p2_dims.append((cw, ch))
                     p2_instrs.append(instrs[i])
+
+                # Targeted 2nd-Peak Zoom on competing Heatmap peak whenever Dual-Head disagrees!
+                dh_alt_indices = [
+                    i for i in p2_indices
+                    if dual_decisions[i] is not None
+                    and dual_decisions[i].action == "targeted_dual_zoom"
+                    and len(dual_decisions[i].candidate_peaks) >= 2
+                ]
+                dh_alt_results: dict[int, tuple[tuple[float, float], float]] = {}
+                if dh_alt_indices:
+                    dh_crops, dh_boxes, dh_dims, dh_instrs = [], [], [], []
+                    for i in dh_alt_indices:
+                        hx, hy = dual_decisions[i].candidate_peaks[1]
+                        up_h, box_h, cw_h, ch_h = _make_upscaled_crop(
+                            images[i], hx, hy, 0.50, 2.0, resize_to_origin=resize_to_origin
+                        )
+                        dh_crops.append(up_h)
+                        dh_boxes.append(box_h)
+                        dh_dims.append((cw_h, ch_h))
+                        dh_instrs.append(instrs[i])
+                    th, lph, inh, outh, msh = _batched_generate(model, processor, dh_crops, dh_instrs, device, soft_digit=soft_digit)
+                    for k, i in enumerate(dh_alt_indices):
+                        cw_h, ch_h = dh_dims[k]
+                        bx1_h, by1_h, _, _ = dh_boxes[k]
+                        w_h, h_h = images[i].size
+                        lx_h, ly_h = models.parse_coordinates(th[k], cw_h, ch_h)
+                        tot_in[i] += inh[k]
+                        tot_out[i] += outh[k]
+                        tot_ms[i] += msh
+                        passes[i] += 1
+                        if lx_h is not None and ly_h is not None and 0.04 * cw_h <= lx_h <= 0.96 * cw_h and 0.04 * ch_h <= ly_h <= 0.96 * ch_h:
+                            dh_alt_results[i] = (
+                                (max(0.0, min(float(w_h - 1), bx1_h + lx_h)), max(0.0, min(float(h_h - 1), by1_h + ly_h))),
+                                float(lph[k]),
+                            )
 
                 p3_indices: list[int] = []
                 rec_indices: list[int] = []
@@ -678,6 +810,16 @@ def run_fast_eval(
                         else:
                             zc_12_list[i] = 0.0
                             p3_indices.append(i)
+                        # Compare JSON zoom vs competing Dual-Head Heatmap zoom: promote heatmap zoom if clearly more confident!
+                        if i in dh_alt_results:
+                            alt_xy, alt_lp = dh_alt_results[i]
+                            cand_lists[i].append(alt_xy)
+                            staged_cands[i].append((alt_xy[0], alt_xy[1], 1))
+                            if alt_lp > final_lp[i] + 0.08:
+                                final_xy[i] = alt_xy
+                                final_lp[i] = alt_lp
+                                p2_xy_list[i] = alt_xy
+                                raws[i] = f"{raws[i]} | DUAL_HEAD_WIN"
 
                 # DiMo-GUI wider recovery pass (0.60x @ 1.8x) centered on jumped Pass 2 click
                 if rec_indices:
@@ -1109,6 +1251,10 @@ def run_fast_eval(
         flags.append("ocr_snap")
     if abstention_lora:
         flags.append("abstention")
+    if dual_head_path:
+        flags.append("dual_head")
+    if resize_to_origin:
+        flags.append("rto")
     flag_suffix = ("+" + "+".join(flags)) if flags else ""
     report = {
         "run_id": run_id,
@@ -1154,6 +1300,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--toolbar-carving", action="store_true", help="Enable Entropy-Guided 4K Toolbar Carving on Pass 1 (1.5x-2.4x toolbar magnification at same ViT token budget)")
     parser.add_argument("--soft-digit", action="store_true", help="Enable zero-latency Adjacent-Mass-Gated Soft-Digit Expected-Value coordinate decoding")
     parser.add_argument("--deltanet-roll", action="store_true", help="Enable GatedDeltaNet cyclic vertical roll rescue on uncertain top-toolbar screens")
+    parser.add_argument("--dual-head", default=None, help="Path to frozen <1M-param GUIActorAttentionHead (`dual_head.pt`) for Internal GroundCascade")
+    parser.add_argument("--resize-to-origin", action="store_true", help="Upscale 0.5x Pass-2 crops back to original screen dimensions (4x pixel area magnification)")
     args = parser.parse_args(argv)
     run_fast_eval(
         model_id=args.model,
@@ -1171,6 +1319,8 @@ def main(argv: list[str] | None = None) -> int:
         toolbar_carving=args.toolbar_carving,
         soft_digit=args.soft_digit,
         deltanet_roll=args.deltanet_roll,
+        dual_head_path=args.dual_head,
+        resize_to_origin=args.resize_to_origin,
     )
     return 0
 
