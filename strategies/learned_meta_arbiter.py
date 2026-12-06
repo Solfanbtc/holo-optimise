@@ -341,7 +341,7 @@ def fit_eval_groupkfold_arbiter(
                 p_gbdt = None
 
             if p_gbdt is not None:
-                oof[va] = (p_log + p_mlp + p_gbdt) / 3.0
+                oof[va] = 0.50 * p_log + 0.25 * p_mlp + 0.25 * p_gbdt
             else:
                 oof[va] = 0.65 * p_log + 0.35 * p_mlp
         else:
