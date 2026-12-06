@@ -85,52 +85,58 @@ if [ ! -f "${LOCAL_POOL}/train_v4_jedi.jsonl" ]; then
   cp "${LOCAL_POOL}/v4_jedi_summary.json" "${V4_DIR}/v4_jedi_summary.json"
 fi
 
-# 2. Multi-Teacher Soft-Digit Labeling on 5,000 Jedi+ShowUI samples (requires >= 20 GB VRAM: L4/A100!)
+# 2. Fast Cross-Family Multi-Teacher Soft-Digit Labeling on 2,000 balanced Jedi+ShowUI samples
+#    (KV-Ground-8B native bf16 = 3x faster & 78.8% SS-Pro + Holo4-27B = exact Qwen3.5 tokenizer Soft-Digit KL!)
 FUSED_V4="/content/fused_v4_jedi"
 TRAIN_STAGE3_JSONL="${LOCAL_POOL}/train_v4_jedi.jsonl"
 if [ "$VRAM_GB" -ge 20 ]; then
-  for TKEY in holo4_27b indeed_ui_32b; do
-    OUT_P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
+  for TKEY in kv_ground_8b holo4_27b; do
+    OUT_P="${V4_DIR}/preds_jedi_${TKEY}_2k.jsonl"
     NATIVE_FLAG=()
-    [ "$TKEY" = "indeed_ui_32b" ] && NATIVE_FLAG=(--native-qwen3vl)
-    if [ ! -f "$OUT_P" ] || [ "$(wc -l < "$OUT_P")" -lt 5000 ]; then
-      echo "[V4-JEDI] Stage 2: Soft-Digit labeling ${TKEY} on 5,000 Jedi+ShowUI rows -> ${OUT_P}..."
+    [ "$TKEY" = "kv_ground_8b" ] && NATIVE_FLAG=(--native-qwen3vl)
+    if [ ! -f "$OUT_P" ] || [ "$(wc -l < "$OUT_P")" -lt 2000 ]; then
+      echo "[V4-JEDI] Stage 2: Soft-Digit labeling ${TKEY} on 2,000 balanced Jedi+ShowUI rows -> ${OUT_P}..."
       rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
       python3 -m train.distill_multi_teacher label \
         --teacher "$TKEY" \
         --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
         --out "$OUT_P" \
-        --max-samples 5000 \
+        --max-samples 2000 \
         "${NATIVE_FLAG[@]}"
       rm -rf "$HF_HOME/hub" "$HF_HOME/xet" || true
     fi
   done
 
   FUSE_ARGS=()
-  for TKEY in holo4_27b indeed_ui_32b; do
-    P="${V4_DIR}/preds_jedi_${TKEY}.jsonl"
-    [ -f "$P" ] && [ "$(wc -l < "$P")" -ge 500 ] && FUSE_ARGS+=(--teacher-pred "${TKEY}=${P}")
+  for TKEY in kv_ground_8b holo4_27b indeed_ui_32b; do
+    for CAND in "${V4_DIR}/preds_jedi_${TKEY}_2k.jsonl" "${V4_DIR}/preds_jedi_${TKEY}.jsonl"; do
+      if [ -f "$CAND" ] && [ "$(wc -l < "$CAND")" -ge 500 ]; then
+        FUSE_ARGS+=(--teacher-pred "${TKEY}=${CAND}")
+        break
+      fi
+    done
   done
   if [ "${#FUSE_ARGS[@]}" -gt 0 ]; then
-    echo "[V4-JEDI] Fusing Jedi Soft-Digit teachers + Multi-Scale Zoom Crops..."
+    echo "[V4-JEDI] Fusing Jedi Cross-Family Soft-Digit teachers + Multi-Scale Zoom Crops..."
     python3 -m train.distill_multi_teacher fuse \
       --input "${LOCAL_POOL}/train_v4_jedi.jsonl" \
       --out-dir "$FUSED_V4" \
       "${FUSE_ARGS[@]}" \
       --min-agree 1 --synthesize-zoom
     cp "${FUSED_V4}/multi_teacher_summary.json" "${V4_DIR}/multi_teacher_summary_v4.json"
-    TRAIN_STAGE3_JSONL="${FUSED_V4}/super_distill.jsonl"
+    # Combine verified Soft-Digit multi-scale zoom trajectories WITH full 22K balanced Jedi+ShowUI GT!
+    cat "${FUSED_V4}/super_distill.jsonl" "${LOCAL_POOL}/train_v4_jedi.jsonl" > "${FUSED_V4}/combined_v4_jedi.jsonl"
+    TRAIN_STAGE3_JSONL="${FUSED_V4}/combined_v4_jedi.jsonl"
   fi
 else
-  echo "[V4-JEDI] T4 (${VRAM_GB} GB) detected: skipping 27B/32B labeling and training Stage-3 OPD + Stage-4 GRPO directly on 22K Jedi+ShowUI GT!"
+  echo "[V4-JEDI] T4 (${VRAM_GB} GB) detected: skipping 27B labeling and training Stage-3 OPD + Stage-4 GRPO directly on 22K Jedi+ShowUI GT!"
   TRAIN_EDGE=960
   GRPO_EDGE=1280
   EVAL_BS=2
 fi
 
-# 3. Stage-1 OPD-Super on V4-Jedi (starting from V3-Super-QK75 if ready, else V2-OPD27-QK75)
-INIT_MODEL="${CKPT_ROOT}/holo4_08b_v3_super_qk75"
-[ ! -d "$INIT_MODEL" ] && INIT_MODEL="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
+# 3. Stage-1 OPD-Super on V4-Jedi (starting from clean champion V2-OPD27-QK75, avoiding V3 OS-only bias!)
+INIT_MODEL="${CKPT_ROOT}/holo4_08b_v2_opd_27b_qk75"
 [ ! -d "$INIT_MODEL" ] && INIT_MODEL="Hcompany/Holo-3.1-0.8B"
 V4_OPD="${CKPT_ROOT}/holo4_08b_v4_jedi_opd"
 V4_OPD_QK75="${CKPT_ROOT}/holo4_08b_v4_jedi_opd_qk75"
