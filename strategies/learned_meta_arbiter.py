@@ -325,21 +325,23 @@ def fit_eval_groupkfold_arbiter(
             try:
                 from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore[import-not-found]
 
-                gbdt = HistGradientBoostingClassifier(
-                    max_depth=3,
-                    max_iter=120,
-                    learning_rate=0.05,
-                    l2_regularization=2.0,
-                    min_samples_leaf=30,
-                    random_state=seed + f,
-                )
-                gbdt.fit(X[tr], y[tr].astype(np.int32))
-                p_gbdt = gbdt.predict_proba(X[va])[:, 1]
+                p_gbdt = np.zeros(int(va.sum()), dtype=np.float64)
+                for sd_i in range(max(n_seeds, 1)):
+                    gbdt = HistGradientBoostingClassifier(
+                        max_depth=3,
+                        max_iter=140,
+                        learning_rate=0.04,
+                        l2_regularization=3.0,
+                        min_samples_leaf=30,
+                        random_state=seed + f * 7 + sd_i * 31,
+                    )
+                    gbdt.fit(X[tr], y[tr].astype(np.int32))
+                    p_gbdt += gbdt.predict_proba(X[va])[:, 1] / float(max(n_seeds, 1))
             except Exception:
                 p_gbdt = None
 
             if p_gbdt is not None:
-                oof[va] = 0.50 * p_log + 0.25 * p_mlp + 0.25 * p_gbdt
+                oof[va] = (p_log + p_mlp + p_gbdt) / 3.0
             else:
                 oof[va] = 0.65 * p_log + 0.35 * p_mlp
         else:

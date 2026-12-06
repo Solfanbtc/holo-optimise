@@ -263,16 +263,17 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
     if not ind_map:
         ind_map = _load_finalizer_map(drive_root / "holo_cascade_5way_4k_indeed_v2/partial_finalizer.jsonl")
 
-    # Baseline 0-4K unseen-app OOF Meta-Arbiter
+    # Baseline 0-4K unseen-app OOF Meta-Arbiter (both L2-Logistic and symmetric Ensemble)
     base_names = list(base_preds.keys())
     arb_base = fit_eval_groupkfold_arbiter(ref_rows, base_names, base_fams, base_preds, model_type="logistic", n_splits=5)
+    arb_base_ens = fit_eval_groupkfold_arbiter(ref_rows, base_names, base_fams, base_preds, model_type="ensemble", n_splits=5)
     base_hits = [
         int(i in arb_base.selected_by_sample and metrics.point_in_bbox(arb_base.selected_by_sample[i][1], arb_base.selected_by_sample[i][2], r["bbox"]))
         for i, r in enumerate(ref_rows)
     ]
 
     # Dual-4K Augmented unseen-app OOF Meta-Arbiter with Decoupled Easy/Hard Routing:
-    # - Unescalated screens (zero 4K calls) use `arb_base` directly -> ZERO regime contamination!
+    # - Unescalated screens (zero 4K calls) use their matched 0-4K arbiter -> ZERO regime contamination!
     # - Escalated disagreement screens use the Dual-4K + Ring-Verifier arbiter (trained inside strict GroupKFold).
     exp_names, fams, aug_preds = build_4k_augmented_experts(
         ref_rows, base_preds, h27_map, ind_map, base_fams=base_fams
@@ -282,15 +283,15 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
     )
     arb_4k_ens = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="ensemble", n_splits=5)
 
-    def _decouple(arb_hard):
+    def _decouple(arb_easy, arb_hard):
         sel_map: dict[int, tuple[float, float, float, str]] = {}
         hits_vec: list[int] = []
         for i, r in enumerate(ref_rows):
             sid = str(r["id"])
             escalated = (sid in h27_map) or (sid in ind_map)
-            sel = arb_hard.selected_by_sample.get(i) if escalated else arb_base.selected_by_sample.get(i)
+            sel = arb_hard.selected_by_sample.get(i) if escalated else arb_easy.selected_by_sample.get(i)
             if sel is None:
-                sel = arb_base.selected_by_sample.get(i)
+                sel = arb_easy.selected_by_sample.get(i)
             if sel is not None:
                 sel_map[i] = sel
                 hits_vec.append(int(metrics.point_in_bbox(sel[1], sel[2], r["bbox"])))
@@ -298,8 +299,8 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
                 hits_vec.append(0)
         return sel_map, hits_vec
 
-    sel_log, hits_log = _decouple(arb_4k_log)
-    sel_ens, hits_ens = _decouple(arb_4k_ens)
+    sel_log, hits_log = _decouple(arb_base, arb_4k_log)
+    sel_ens, hits_ens = _decouple(arb_base_ens, arb_4k_ens)
     best_model_type = "ensemble" if sum(hits_ens) > sum(hits_log) else "logistic_listwise"
     final_sel = sel_ens if best_model_type == "ensemble" else sel_log
     aug_hits = hits_ens if best_model_type == "ensemble" else hits_log
