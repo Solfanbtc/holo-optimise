@@ -412,11 +412,12 @@ def run_fast_eval(
     deltanet_roll: bool = False,
     dual_head_path: str | None = None,
     resize_to_origin: bool = False,
+    split_jsonl: Path | None = None,
 ) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    split_path = data.resolve_split_path(split, allow_test=allow_test)
+    split_path = Path(split_jsonl) if split_jsonl is not None else data.resolve_split_path(split, allow_test=allow_test)
     rows = data.load_jsonl(split_path)
     if limit is not None and limit < len(rows):
         rng = random.Random(seed)
@@ -1302,6 +1303,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--deltanet-roll", action="store_true", help="Enable GatedDeltaNet cyclic vertical roll rescue on uncertain top-toolbar screens")
     parser.add_argument("--dual-head", default=None, help="Path to frozen <1M-param GUIActorAttentionHead (`dual_head.pt`) for Internal GroundCascade")
     parser.add_argument("--resize-to-origin", action="store_true", help="Upscale 0.5x Pass-2 crops back to original screen dimensions (4x pixel area magnification)")
+    parser.add_argument("--split-jsonl", type=Path, default=None, help="Optional explicit JSONL path overriding --split (e.g. leak-free Top-K hard subset)")
     args = parser.parse_args(argv)
     run_fast_eval(
         model_id=args.model,
@@ -1321,6 +1323,7 @@ def main(argv: list[str] | None = None) -> int:
         deltanet_roll=args.deltanet_roll,
         dual_head_path=args.dual_head,
         resize_to_origin=args.resize_to_origin,
+        split_jsonl=args.split_jsonl,
     )
     return 0
 
