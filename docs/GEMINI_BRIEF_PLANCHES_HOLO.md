@@ -279,40 +279,47 @@ Explications : le SFT complet sans QK-Restore casse la géométrie d'attention d
 
 ---
 
-## 7 bis. Planche 5 : même vitesse que la base, plus de bonnes réponses (en complément du tweet 2)
+## 7 bis. Planche 5 : précision selon le calcul, base contre nous (en complément du tweet 5)
 
 **Fichier validé** : `design/benchmark-options/serif-plate-5@2x.png`
 **Source HTML** : `design/benchmark-options/plates-serif.html?p=5` (annexe A.2, fonction `plate5`)
 
-Règle de Paul : on compare **toujours au modèle de base** (Holo3.1-0.8B d'origine), jamais seulement à nous-mêmes.
+Règle de Paul : on compare **toujours au modèle de base** (Holo3.1-0.8B d'origine).
 
 ### Textes
 
-- Sur-titre : `Base 0.8B vs ours 0.8B, same 1.6 GB, 1 pass`
-- Titre : `Same speed, more right answers.`
-- Légende en haut à droite, comme la Planche 2 : `Base 0.8B` (gris `#E9EDF5`) et `Ours 0.8B` (bleu).
-- Titres de panneaux (Geist 500, 15 px, y = 290) : `Accuracy, %` (x = 96) et `Mean latency per click, ms` (x = 900). Filet vertical `#E4E7EC` à x = 850 entre les deux.
-- Source : `Ours: post-trained Holo3.1-0.8B, same architecture and weights size. Both run with the same harness, batch of 4, one pass, one GPU. The 63.57% ScreenSpot-Pro setup adds passes and is slower.`
+- Sur-titre : `ScreenSpot-Pro, accuracy vs model passes per click`
+- Titre : `At equal compute, ahead of the base.`
+- Légende en haut à droite : `Base 0.8B` (gris `#B3B7BE`) et `Ours 0.8B` (bleu).
+- Sous l'axe : `Model passes per click (log scale). More passes = more compute and more time.`
+- Source : `n = 1,581. Best run per budget for each model; passes are batch-independent. At 3 passes, base 2,990 ms vs ours 2,969 ms per click (same batch of 4). Holo3.1-4B as reported by H Company.`
 
-### Données (six rapports appariés, même harnais `eval_fast:baseline(bs=4)`, une passe, même GPU)
+### Graphique
 
-Source : Drive `holo-optimise-runs/<run>/report.json`. Base = `*_base08b_1pass`, nous = `*_ultra_v2_qk75_1pass`. Latence = `efficiency.latency_mean_ms`.
+Courbes sur le ScreenSpot-Pro complet. Axe horizontal : passes du modèle par clic, en échelle logarithmique de 0,85 à 26, graduations 1, 2, 4, 8, 16. Axe vertical : 45 à 70 %, grille `#EEF0F4`. Base : ligne grise de 2 px, points creux. Nous : ligne bleue de 2,5 px, points pleins. Ligne de référence `#C9CFDA` pour Holo3.1-4B à 66,50 %.
 
-| Benchmark | Écrans | Précision base | Précision nous | Écart | Latence base | Latence nous | Écart |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| ScreenSpot-Pro (200 écrans, seed 42) | 200 | 55.50 | 59.50 | +4.0 pts | 1 562 ms | 1 571 ms | +0.6 % |
-| OSWorld-G | 470 | 50.64 | 56.38 | +5.7 pts | 518 ms | 516 ms | -0.4 % |
-| ScreenSpot-v2 (split `dev_confirm`) | 379 | 88.92 | 91.29 | +2.4 pts | 768 ms | 773 ms | +0.7 % |
+| Modèle | Passes | Précision | Run Drive (`holo-optimise-runs/`) |
+|---|---:|---:|---|
+| Base | 1 | 50.79 | `full_sspro_08b_baseline` |
+| Base + zoom, sans réentraînement | 2.39 | 59.46 | `full_sspro_08b_reczoom_v2` |
+| Base + zoom-consistency | 3.05 | 59.14 | `full_sspro_base08b_zc` |
+| Nous | 1 | 52.44 | `hcard_screenspot_pro_v3_super_1pass` |
+| Nous + zoom-reground | 2.65 | 61.54 | `full_sspro_v2opd27_qk75_reground` |
+| Nous + zoom-consistency | 3.05 | 61.80 | `full_sspro_v2opd27_qk75_zc` |
+| Nous, routeur | 5.03 | 62.49 | `full_sspro_router_2spec_v2_base` |
+| Nous, self-cascade 8 vues | 18.2 | 63.57 | `pure_08b_cascade_latest` |
 
-Mise en forme : paires de barres comme la Planche 2 (base gris, nous bleu, 40 px, écart 6 px). Gauche échelle 0 à 100 %, droite échelle 0 à 1 700 ms. Sous chaque paire : nom du benchmark, écart (bleu à gauche, gris à droite car il n'y a pas de gain), nombre d'écrans.
+- Le point clé est l'accolade à 3,05 passes : même harnais zoom-consistency, même lot de 4, même temps (2 990 ms contre 2 969 ms), et **+2,7 points** pour nous.
+- 18,2 passes pour le 63,57 % : les 8 vues tournent sur chaque écran, puis un arbitre choisit. On additionne donc leurs passes moyennes : 1 + 2,39 + 3,05 + 3,05 + 2,65 + 2,74 + 2,35 + 1.
+- On garde le meilleur run par budget pour chaque modèle. Les routeurs plus coûteux (6,1 à 10,1 passes, 60,5 à 62,4 %) sont moins bons et ne figurent pas sur la courbe.
+- Le zoom seul fait déjà monter la base de 50,8 à 59,5 % sans réentraînement : c'est le message « les harnais se banalisent ».
 
-### Pourquoi il n'y a pas de « gain de vitesse »
+### Ce qu'il ne faut pas dire
 
-- Notre 0.8B a la même architecture, la même taille et le même nombre de tokens en entrée et en sortie que la base : une passe prend le même temps.
-- Les rapports où nous semblons 3 à 4 fois plus rapides comparent des tailles de lot différentes (base mesurée à 1 ou 4 écrans à la fois, nous à 8 ou 12). C'est un artefact de mesure. Exemple OSWorld-G : base 1 383 ms (un écran à la fois) ou 518 ms (lot de 4), nous 132 ms (lot de 12).
+- Pas de « gain de vitesse ». Notre 0.8B a la même architecture, la même taille et le même nombre de tokens que la base : une passe prend le même temps. Les rapports où nous semblons 3 à 4 fois plus rapides comparent des lots de tailles différentes (base mesurée à 1 ou 4 écrans à la fois, nous à 8 ou 12). C'est un artefact de mesure.
 - Ne jamais écrire « 4x faster », « 5x speedup » ou « 1.8x fewer passes ».
-- La configuration à 63,57 % sur ScreenSpot-Pro fait plusieurs passes : elle est **plus lente** que la base. Le gain est en précision, pas en vitesse.
-- Ancienne version de cette planche (rejetée) : latences de nos seuls runs et poids face aux modèles 72B, sans la base. Ne pas la refaire.
+- Le 63,57 % coûte environ 18 passes : il est nettement plus lent que la base à une passe. Le gain est en précision.
+- Versions rejetées de cette planche : « 1.6 GB. Cents per 1,000 clicks. » (latences de nos seuls runs et poids face aux 72B, sans la base), puis « Same speed, more right answers. » (barres appariées sur trois benchmarks, jugées moins parlantes).
 
 ---
 
@@ -727,42 +734,52 @@ function plate4() {
 
 
 // =====================================================================
-// Plate 5. Base 0.8B vs ours 0.8B at equal compute: accuracy and latency.
-// Source: Drive holo-optimise-runs/{full_oswg,devconfirm,sspro200_seed42}_{base08b,ultra_v2_qk75}_1pass/report.json
-// All six runs: eval_fast:baseline(bs=4), 1 pass, same GPU. Latency = efficiency.latency_mean_ms.
+// Plate 5. Accuracy vs compute (model passes per click), base vs ours, ScreenSpot-Pro full.
+// Source: Drive holo-optimise-runs/full_sspro_*/report.json (accuracy, efficiency.mean_passes).
+// 63.57 setup: pure_08b_cascade_latest runs its 8 views on every screen, so passes = sum of
+// the 8 views' mean_passes = 1 + 2.39 + 3.05 + 3.05 + 2.65 + 2.74 + 2.35 + 1 = 18.2.
 // =====================================================================
 function plate5() {
-  header("Base 0.8B vs ours 0.8B, same 1.6 GB, 1 pass", "Same speed, more right answers.");
-  swatch(1290, 104, BAR, "Base 0.8B");
+  header("ScreenSpot-Pro, accuracy vs model passes per click", "At equal compute, ahead of the base.");
+  swatch(1290, 104, "#B3B7BE", "Base 0.8B");
   swatch(1412, 104, OURS, "Ours 0.8B");
-  // [benchmark, n, base %, ours %, base ms, ours ms]
-  const PAIRS = [
-    ["ScreenSpot-Pro", "200 screens", 55.50, 59.50, 1562, 1571],
-    ["OSWorld-G", "470 screens", 50.64, 56.38, 518, 516],
-    ["ScreenSpot-v2", "379 screens", 88.92, 91.29, 768, 773],
-  ];
-  const base = 726, top = 330, bw = 40, gap = 6;
-  function pairs(x0, x1, max, val, fmt, delta, title) {
-    txt(x0, 290, title, { fs: 15, fw: 500 });
-    const slot = (x1 - x0) / PAIRS.length, h = (v) => (v / max) * (base - top);
-    PAIRS.forEach((r, i) => {
-      const [b, o] = val(r), cx = x0 + slot * (i + 0.5), xb = cx - gap / 2 - bw, xo = cx + gap / 2;
-      rect({ x: xb, y: base - h(b), width: bw, height: h(b), fill: BAR });
-      rect({ x: xo, y: base - h(o), width: bw, height: h(o), fill: OURS });
-      txt(xb + bw / 2, base - h(b) - 10, fmt(b), { fs: 12, fill: MUTE, anchor: "middle" });
-      txt(xo + bw / 2, base - h(o) - 10, fmt(o), { fs: 12.5, fw: 600, fill: OURS, anchor: "middle" });
-      txt(cx, base + 34, r[0], { fs: 13, anchor: "middle" });
-      const [d, strong] = delta(b, o);
-      txt(cx, base + 58, d, { fs: 17, fw: 600, fill: strong ? OURS : MUTE, anchor: "middle" });
-      txt(cx, base + 80, r[1], { fs: 11.5, fill: MUTE, anchor: "middle" });
-    });
-  }
-  pairs(96, 780, 100, (r) => [r[2], r[3]], (v) => v.toFixed(1),
-    (b, o) => ["+" + (o - b).toFixed(1) + " pts", true], "Accuracy, %");
-  node("line", { x1: 850, x2: 850, y1: 270, y2: base + 90, stroke: "#E4E7EC" });
-  pairs(900, 1504, 1700, (r) => [r[4], r[5]], (v) => v.toLocaleString("en-US"),
-    (b, o) => [(o >= b ? "+" : "") + ((o - b) / b * 100).toFixed(1) + "%", false], "Mean latency per click, ms");
-  footer("Ours: post-trained Holo3.1-0.8B, same architecture and weights size. Both run with the same harness, batch of 4, one pass, one GPU. The 63.57% ScreenSpot-Pro setup adds passes and is slower.");
+  // [passes, accuracy, run]
+  const BASE = [[1, 50.79], [2.39, 59.46], [3.05, 59.14]];
+  const OURS_PTS = [[1, 52.44], [2.65, 61.54], [3.05, 61.80], [5.03, 62.49], [18.2, 63.57]];
+  const X0 = 150, X1 = 1400, Y0 = 726, Y1 = 262, xlo = 0.85, xhi = 26, ylo = 45, yhi = 70;
+  const X = (v) => X0 + (Math.log(v) - Math.log(xlo)) / (Math.log(xhi) - Math.log(xlo)) * (X1 - X0);
+  const Y = (v) => Y0 - (v - ylo) / (yhi - ylo) * (Y0 - Y1);
+  // grid and axis labels
+  [45, 50, 55, 60, 65, 70].forEach((v) => {
+    node("line", { x1: X0, x2: 1504, y1: Y(v) + 0.5, y2: Y(v) + 0.5, stroke: v === ylo ? "#C9CFDA" : "#EEF0F4" });
+    txt(X0 - 16, Y(v) + 4, v + "%", { fs: 12, fill: MUTE, anchor: "end" });
+  });
+  [1, 2, 4, 8, 16].forEach((v) => txt(X(v), Y0 + 28, v === 1 ? "1 pass" : v + " passes", { fs: 12, fill: MUTE, anchor: "middle" }));
+  txt(X0, Y0 + 62, "Model passes per click (log scale). More passes = more compute and more time.", { fs: 12, fill: MUTE });
+  // Holo3.1-4B reference
+  node("line", { x1: X0, x2: 1504, y1: Y(66.5) + 0.5, y2: Y(66.5) + 0.5, stroke: "#C9CFDA", "stroke-width": 1.5 });
+  txt(1504, Y(66.5) - 10, "Holo3.1-4B, 5x larger, 1 pass: 66.50", { fs: 12.5, fill: MUTE, anchor: "end" });
+  // curves
+  const path = (pts) => pts.map(([x, y], i) => (i ? "L" : "M") + X(x).toFixed(1) + " " + Y(y).toFixed(1)).join(" ");
+  node("path", { d: path(BASE), fill: "none", stroke: "#B3B7BE", "stroke-width": 2 });
+  node("path", { d: path(OURS_PTS), fill: "none", stroke: OURS, "stroke-width": 2.5 });
+  BASE.forEach(([x, y]) => node("circle", { cx: X(x), cy: Y(y), r: 5, fill: "#fff", stroke: "#B3B7BE", "stroke-width": 2 }));
+  OURS_PTS.forEach(([x, y]) => node("circle", { cx: X(x), cy: Y(y), r: 5.5, fill: OURS }));
+  // equal-compute bracket at 3.05 passes
+  const bx = X(3.05) + 22;
+  node("line", { x1: bx, x2: bx, y1: Y(61.80), y2: Y(59.14), stroke: OURS, "stroke-width": 1.5 });
+  node("line", { x1: bx - 6, x2: bx, y1: Y(61.80), y2: Y(61.80), stroke: OURS, "stroke-width": 1.5 });
+  node("line", { x1: bx - 6, x2: bx, y1: Y(59.14), y2: Y(59.14), stroke: OURS, "stroke-width": 1.5 });
+  txt(bx + 12, Y(60.47) - 4, "+2.7 pts", { fs: 17, fw: 600, fill: OURS });
+  txt(bx + 12, Y(60.47) + 16, "same zoom harness, same 3 passes, same time", { fs: 12, fill: MUTE });
+  // point labels
+  txt(X(1) + 12, Y(50.79) + 20, "Base, 1 pass: 50.79", { fs: 12.5, fill: MUTE });
+  txt(X(1) - 2, Y(52.44) - 14, "52.44", { fs: 12.5, fw: 600, fill: OURS, anchor: "middle" });
+  txt(X(2.39) - 8, Y(59.46) + 30, "Base + zoom, no retraining: 59.46", { fs: 12.5, fill: MUTE });
+  txt(X(5.03), Y(62.49) - 14, "62.49", { fs: 12.5, fw: 600, fill: OURS, anchor: "middle" });
+  txt(X(18.2), Y(63.57) - 30, "63.57", { fs: 17, fw: 600, fill: OURS, anchor: "middle" });
+  txt(X(18.2), Y(63.57) - 12, "8-view self-cascade, 18 passes", { fs: 12, fill: OURS, anchor: "middle" });
+  footer("n = 1,581. Best run per budget for each model; passes are batch-independent. At 3 passes, base 2,990 ms vs ours 2,969 ms per click (same batch of 4). Holo3.1-4B as reported by H Company.");
 }
 
 const p = new URLSearchParams(location.search).get("p") || "2";
