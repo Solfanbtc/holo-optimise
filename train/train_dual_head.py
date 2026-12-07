@@ -124,10 +124,10 @@ def train_dual_head(
     if not rows:
         raise ValueError(f"No training rows found in {train_jsonl}")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     dtype = (
         torch.bfloat16
-        if (device == "cuda" and torch.cuda.is_bf16_supported())
+        if (device == "mps" or (device == "cuda" and torch.cuda.is_bf16_supported()))
         else (torch.float16 if device == "cuda" else torch.float32)
     )
     if device == "cuda":
@@ -140,7 +140,10 @@ def train_dual_head(
         dtype=dtype,
         device_map="auto" if device == "cuda" else None,
         attn_implementation="sdpa",
+        use_kernels=False,
     )
+    if device == "mps":
+        model = model.to(device)
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False)
