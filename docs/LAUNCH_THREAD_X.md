@@ -18,10 +18,10 @@ Half the gain needed zero retraining. Wrapping the base 0.8B in an adaptive zoom
 
 ---
 
-## Tweet 3 (`256 chars` | `p_human = 0.639` PASS)
+## Tweet 3 (`257 chars` | `p_human = 0.639` PASS)
 > Attach: `site/exports/v1_frontier/benchmark_02_hcompany_segments_and_gaps@2x.png` (Segment-by-segment +22.2 pts CAD, 7.3x W/L, gap to 4B)
 
-Breaking down the gains: CAD jumps +22.2 pts (38.3% to 60.5%), Scientific +13.8 pts, and Micro icons +14.9 pts, with 234 wins vs only 32 regressions (7.3x ratio). In our misses, GatedDeltaNet dropped 23 pts in the top 12% bar until QK-Restore 75% fixed it.
+Breaking down the gains: CAD jumps +22.2 pts (38.3% to 60.5%), Scientific +13.8 pts, and tiny targets +14.9 pts, with 234 wins vs only 32 regressions (7.3x ratio). In our misses, GatedDeltaNet dropped 23 pts in the top 12% bar until QK-Restore 75% fixed it.
 
 ---
 

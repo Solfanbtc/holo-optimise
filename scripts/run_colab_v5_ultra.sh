@@ -13,6 +13,13 @@ export WORK_DIR="/content/holo_v5_ultra"
 DRIVE_V5="${DRIVE}/v5_ultra"
 mkdir -p "$REPO" "$HF_HOME" "$WORK_DIR/data" "$DRIVE_V5/checkpoints" "$DRIVE_V5/evals" "$DRIVE_V5/teachers" "$DRIVE_V5/logs"
 
+# Fail fast if the Colab runtime is still on CPU or TPU instead of an NVIDIA GPU!
+if ! command -v nvidia-smi >/dev/null 2>&1; then
+  echo "[V5-ULTRA][ERROR] No NVIDIA GPU detected (nvidia-smi missing). Switch Colab runtime to A100 GPU!"
+  exit 1
+fi
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+
 # Symlink persistent outputs (teachers, checkpoints, evals, logs) straight onto Drive!
 ln -sfn "$DRIVE_V5/teachers" "$WORK_DIR/teachers"
 ln -sfn "$DRIVE_V5/checkpoints" "$WORK_DIR/checkpoints"
@@ -20,7 +27,7 @@ ln -sfn "$DRIVE_V5/evals" "$WORK_DIR/evals"
 ln -sfn "$DRIVE_V5/logs" "$WORK_DIR/logs"
 
 if [ -f "$DRIVE/holo-optimise.tar.gz" ]; then
-  tar -xzf "$DRIVE/holo-optimise.tar.gz" -C "$REPO"
+  tar -xzf "$DRIVE/holo-optimise.tar.gz" -C /content
 fi
 cd "$REPO"
 
