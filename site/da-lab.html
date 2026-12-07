@@ -1,0 +1,1627 @@
+<!doctype html>
+<html lang="fr" data-theme="datasheet">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Holo-Optimise — Comparateur de Direction Artistique (A / B / C)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    /* =====================================================================
+       BASE RESET & SHARED STRUCTURE (ZERO PURPLE, ZERO EMOJI, ZERO AI SLOP)
+       ===================================================================== */
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-body);
+      font-size: 16px;
+      line-height: 1.6;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    /* =====================================================================
+       THEME A — DATASHEET D'INGÉNIERIE (PR-21 / Technical Spec)
+       ===================================================================== */
+    [data-theme="datasheet"] {
+      --bg: #FAFAFA;
+      --surface: #FFFFFF;
+      --surface-subtle: #F4F5F7;
+      --plot-bg: #FAFBFD;
+      --ink: #09090B;
+      --ink-secondary: #3F3F46;
+      --ink-muted: #71717A;
+      --border: #E4E4E7;
+      --border-strong: #18181B;
+      --accent: #EA580C;       /* Orange Signal — ours Zoom / Router / featured */
+      --accent-soft: #FFF7ED;
+      --accent-2: #0F766E;     /* Deep Teal — ours 1-pass */
+      --ref-color: #13293D;    /* Navy — reference 4B */
+      --base-color: #71717A;   /* Neutral slate — baseline 0.8B */
+      --neg-color: #B91C1C;    /* Crimson — dead-ends / regressions */
+      --font-display: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius: 3px;
+      --card-shadow: none;
+      --table-vborder: 1px solid #F1F1F4;
+      --hero-letter-spacing: -0.025em;
+    }
+
+    /* =====================================================================
+       THEME B — REVUE SCIENTIFIQUE ÉDITORIALE (Distill / Tufte / Anthropic)
+       ===================================================================== */
+    [data-theme="editorial"] {
+      --bg: #FCFAF7;
+      --surface: #FFFFFF;
+      --surface-subtle: #F5F1EA;
+      --plot-bg: #FCFBF9;
+      --ink: #18181B;
+      --ink-secondary: #3F3F46;
+      --ink-muted: #78716C;
+      --border: #E7E2D8;
+      --border-strong: #1C1917;
+      --accent: #C2410C;       /* Terracotta / Vermilion */
+      --accent-soft: #FDF3E7;
+      --accent-2: #1E3A5F;     /* Slate Navy */
+      --ref-color: #57534E;
+      --base-color: #A8A29E;
+      --neg-color: #991B1B;
+      --font-display: 'Newsreader', Georgia, Cambria, serif;
+      --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius: 6px;
+      --card-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+      --table-vborder: none;
+      --hero-letter-spacing: -0.015em;
+    }
+
+    /* =====================================================================
+       THEME C — GRILLE SUISSE / LABO BRUT (Swiss Typography)
+       ===================================================================== */
+    [data-theme="swiss"] {
+      --bg: #FFFFFF;
+      --surface: #FFFFFF;
+      --surface-subtle: #FFFFFF;
+      --plot-bg: #FFFFFF;
+      --ink: #000000;
+      --ink-secondary: #1F2937;
+      --ink-muted: #525252;
+      --border: #D4D4D4;
+      --border-strong: #000000;
+      --accent: #0369A1;       /* Steel Cobalt */
+      --accent-soft: #F0F9FF;
+      --accent-2: #047857;     /* Forest Emerald */
+      --ref-color: #000000;
+      --base-color: #737373;
+      --neg-color: #B91C1C;
+      --font-display: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      --font-body: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius: 0px;
+      --card-shadow: none;
+      --table-vborder: 1px solid #E5E5E5;
+      --hero-letter-spacing: -0.035em;
+    }
+
+    /* =====================================================================
+       TOP DA SWITCHER BAR (STICKY)
+       ===================================================================== */
+    .da-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: #0F172A;
+      color: #F8FAFC;
+      border-bottom: 1px solid #1E293B;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-family: 'Inter', -apple-system, sans-serif;
+      font-size: 13px;
+    }
+    .da-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .da-bar-title {
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: #F8FAFC;
+    }
+    .da-bar-sub {
+      color: #94A3B8;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11.5px;
+    }
+    .da-switcher {
+      display: inline-flex;
+      background: #1E293B;
+      padding: 3px;
+      border-radius: 4px;
+      gap: 4px;
+    }
+    .da-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #CBD5E1;
+      padding: 6px 12px;
+      border-radius: 3px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .da-btn:hover { color: #FFFFFF; }
+    .da-btn.active {
+      background: #FFFFFF;
+      color: #0F172A;
+      font-weight: 600;
+    }
+
+    /* =====================================================================
+       PAGE CONTAINER & HEADER
+       ===================================================================== */
+    .page {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 44px 28px 96px;
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 20px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    [data-theme="swiss"] .meta-strip {
+      border-bottom: 2px solid var(--border-strong);
+      color: var(--ink);
+    }
+    .meta-sep { color: var(--border); }
+
+    .hero {
+      margin-bottom: 40px;
+    }
+    .hero h1 {
+      font-family: var(--font-display);
+      font-size: clamp(30px, 4.2vw, 46px);
+      line-height: 1.12;
+      font-weight: 600;
+      letter-spacing: var(--hero-letter-spacing);
+      margin: 0 0 14px;
+      max-width: 920px;
+    }
+    [data-theme="editorial"] .hero h1 {
+      font-weight: 500;
+      font-size: clamp(34px, 4.6vw, 52px);
+      line-height: 1.08;
+    }
+    [data-theme="swiss"] .hero h1 {
+      font-weight: 700;
+      text-transform: none;
+    }
+    .hero-lead {
+      font-size: 17px;
+      line-height: 1.62;
+      color: var(--ink-secondary);
+      max-width: 72ch;
+      margin: 0 0 22px;
+    }
+
+    .resource-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 32px;
+    }
+    .res-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--ink);
+      text-decoration: none;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .res-link:hover { border-color: var(--border-strong); }
+    [data-theme="swiss"] .res-link { border-color: var(--border-strong); }
+
+    /* =====================================================================
+       HEADLINE METRICS STRIP (NO KPI CARDS, JUST RULES & TABULAR NUMBERS)
+       ===================================================================== */
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-top: 1px solid var(--border-strong);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    [data-theme="editorial"] .metrics-strip {
+      background: transparent;
+      border-top: 2px solid var(--border-strong);
+      border-bottom: 1px solid var(--border-strong);
+    }
+    [data-theme="swiss"] .metrics-strip {
+      border-top: 2px solid #000;
+      border-bottom: 2px solid #000;
+    }
+    .metric-cell {
+      padding: 18px 20px 16px;
+      border-right: 1px solid var(--border);
+    }
+    .metric-cell:last-child { border-right: none; }
+    [data-theme="editorial"] .metric-cell { border-right: none; padding: 18px 16px 16px 0; }
+    [data-theme="swiss"] .metric-cell { border-right: 1px solid #000; }
+    [data-theme="swiss"] .metric-cell:last-child { border-right: none; }
+
+    .metric-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+    .metric-value {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(24px, 2.8vw, 34px);
+      font-weight: 600;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+    [data-theme="swiss"] .metric-value {
+      font-family: var(--font-display);
+      font-size: clamp(30px, 3.6vw, 42px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .metric-value.accent { color: var(--accent); }
+    .metric-value.accent2 { color: var(--accent-2); }
+    .metric-delta {
+      margin-top: 6px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .metric-src {
+      margin-top: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    /* =====================================================================
+       SECTION STRUCTURE
+       ===================================================================== */
+    .section {
+      margin-top: 56px;
+      padding-top: 28px;
+      border-top: 1px solid var(--border);
+    }
+    [data-theme="swiss"] .section {
+      border-top: 2px solid #000;
+    }
+    .section-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .section h2 {
+      font-family: var(--font-display);
+      font-size: clamp(22px, 2.6vw, 28px);
+      font-weight: 600;
+      line-height: 1.2;
+      margin: 0;
+      letter-spacing: var(--hero-letter-spacing);
+    }
+    [data-theme="editorial"] .section h2 {
+      font-weight: 500;
+      font-size: clamp(26px, 3vw, 32px);
+    }
+    .section-desc {
+      margin: 8px 0 0;
+      color: var(--ink-secondary);
+      max-width: 68ch;
+      font-size: 15px;
+    }
+
+    /* =====================================================================
+       PARETO MODULE (H COMPANY HOLO4 2-COLUMN GRAMMAR, ZERO PURPLE)
+       ===================================================================== */
+    .pareto-grid {
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+    .pareto-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-left: 1px solid var(--border);
+    }
+    .suite-tab {
+      appearance: none;
+      border: none;
+      background: transparent;
+      text-align: left;
+      padding: 10px 14px;
+      margin-left: -1px;
+      border-left: 2px solid transparent;
+      cursor: pointer;
+      color: var(--ink-muted);
+      font-family: var(--font-body);
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 120ms ease, border-color 120ms ease;
+    }
+    .suite-tab:hover { color: var(--ink); }
+    .suite-tab.active {
+      color: var(--ink);
+      font-weight: 600;
+      border-left-color: var(--accent);
+    }
+    .suite-tab small {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+      font-weight: 400;
+    }
+
+    .gpu-filter {
+      margin-top: 18px;
+      padding-left: 14px;
+    }
+    .gpu-filter-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      margin-bottom: 8px;
+    }
+    .segmented {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-subtle);
+      padding: 2px;
+      gap: 2px;
+    }
+    [data-theme="swiss"] .segmented { border-color: #000; }
+    .seg-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: var(--radius);
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    [data-theme="swiss"] .seg-btn.active {
+      background: #000;
+      color: #FFF;
+      box-shadow: none;
+    }
+
+    .pareto-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--card-shadow);
+      overflow: hidden;
+    }
+    [data-theme="swiss"] .pareto-card { border-color: #000; }
+
+    .datasheet-strip {
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 16px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+    [data-theme="datasheet"] .datasheet-strip { display: flex; }
+
+    .pareto-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 18px 20px 10px;
+    }
+    .pareto-card-title {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 600;
+      margin: 0;
+    }
+    .pareto-card-sub {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+    .pareto-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .pareto-stage {
+      position: relative;
+      padding: 4px 16px 12px;
+    }
+    .pareto-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .pareto-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: #09090B;
+      color: #FAFAFA;
+      padding: 9px 12px;
+      border-radius: var(--radius);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      max-width: 290px;
+      opacity: 0;
+      transition: opacity 90ms ease;
+      z-index: 10;
+    }
+    .pareto-tooltip.show { opacity: 1; }
+
+    .pareto-footer {
+      display: flex;
+      justify-content: center;
+      padding: 12px 16px 16px;
+      border-top: 1px solid var(--border);
+    }
+    .pareto-data-wrap {
+      padding: 0 20px 16px;
+      overflow-x: auto;
+    }
+    .pareto-notes-wrap {
+      padding: 16px 20px 20px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      line-height: 1.65;
+    }
+    .pareto-notes-wrap code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: var(--surface-subtle);
+      padding: 1px 5px;
+      border-radius: 2px;
+    }
+
+    /* =====================================================================
+       TABLES (HOLO-3.1 TABLE 1 + SCREENSPOT-PRO DETAILED + OSWORLD EXPAND)
+       ===================================================================== */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--card-shadow);
+    }
+    [data-theme="editorial"] .table-wrap {
+      border: none;
+      border-top: 2px solid var(--border-strong);
+      border-bottom: 2px solid var(--border-strong);
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
+    }
+    [data-theme="swiss"] .table-wrap {
+      border: 1px solid #000;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 10px 14px;
+      text-align: right;
+      border-bottom: 1px solid var(--border);
+      border-right: var(--table-vborder);
+      white-space: nowrap;
+    }
+    th:first-child, td:first-child {
+      text-align: left;
+      white-space: normal;
+      min-width: 220px;
+    }
+    thead tr:nth-child(2) th:first-child {
+      text-align: right;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    th:last-child, td:last-child { border-right: none; }
+    thead th {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+    }
+    [data-theme="editorial"] thead th {
+      background: transparent;
+      border-bottom: 1px solid var(--border-strong);
+    }
+    [data-theme="swiss"] thead th {
+      background: #FFFFFF;
+      color: #000000;
+      border-bottom: 1px solid #000;
+    }
+
+    tr.group-row td {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      background: var(--surface-subtle);
+      padding: 7px 14px;
+    }
+    [data-theme="editorial"] tr.group-row td {
+      background: transparent;
+      padding-top: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    tr.summary-row td {
+      background: var(--accent-soft);
+      font-weight: 600;
+    }
+    [data-theme="swiss"] tr.summary-row td {
+      background: #F5F5F5;
+    }
+
+    .col-featured {
+      border-left: 1.5px solid var(--accent) !important;
+      border-right: 1.5px solid var(--accent) !important;
+      background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+    }
+    thead th.col-featured {
+      border-top: 2px solid var(--accent);
+      color: var(--accent);
+    }
+    .win-score {
+      font-weight: 700;
+      color: var(--ink);
+      border-bottom: 2px solid var(--accent);
+      padding-bottom: 1px;
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--ink-muted); }
+    .pos { color: var(--accent-2); font-weight: 600; }
+    .neg { color: var(--neg-color); font-weight: 600; }
+
+    .expand-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      width: 20px;
+      height: 20px;
+      border-radius: 2px;
+      cursor: pointer;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
+    .expand-btn:hover { border-color: var(--border-strong); color: var(--ink); }
+    tr.detail-row { display: none; background: var(--surface-subtle); }
+    tr.detail-row.open { display: table-row; }
+    tr.detail-row td {
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding: 10px 14px 12px 42px;
+      white-space: normal;
+    }
+
+    .table-footnotes {
+      margin-top: 10px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      line-height: 1.6;
+    }
+
+    /* =====================================================================
+       TWO-COLUMN ANALYSIS: ZOOM CONSISTENCY + DEAD ENDS
+       ===================================================================== */
+    .split-2 {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--card-shadow);
+    }
+    [data-theme="editorial"] .panel {
+      border: none;
+      border-top: 1px solid var(--border-strong);
+      border-radius: 0;
+      padding: 20px 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    [data-theme="swiss"] .panel { border-color: #000; }
+    .panel h3 {
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+    .panel-sub {
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      margin: 0 0 16px;
+    }
+
+    .zc-gate-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .zc-stat-k {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+    }
+    .zc-stat-v {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    /* Editorial margin note (only visually side-by-side in theme B) */
+    .editorial-layout {
+      display: block;
+    }
+    .margin-note {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-left: 2px solid var(--accent);
+      background: var(--surface-subtle);
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+    [data-theme="editorial"] .margin-note {
+      background: transparent;
+      border-left: 2px solid var(--accent);
+      font-style: italic;
+    }
+    [data-theme="swiss"] .margin-note {
+      background: #FFFFFF;
+      border-left: 3px solid #000;
+    }
+
+    @media (max-width: 920px) {
+      .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+      .metric-cell { border-bottom: 1px solid var(--border); }
+      .pareto-grid { grid-template-columns: 1fr; }
+      .pareto-sidebar {
+        flex-direction: row;
+        overflow-x: auto;
+        border-left: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .suite-tab {
+        border-left: none;
+        border-bottom: 2px solid transparent;
+        margin-left: 0;
+        white-space: nowrap;
+      }
+      .suite-tab.active { border-bottom-color: var(--accent); }
+      .gpu-filter { padding-left: 0; margin-top: 10px; }
+      .split-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .page { padding: 24px 16px 64px; }
+      .metrics-strip { grid-template-columns: 1fr; }
+      .metric-cell { border-right: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- STICKY DA COMPARATOR BAR -->
+  <div class="da-bar" role="region" aria-label="Sélecteur de direction artistique">
+    <div class="da-bar-left">
+      <span class="da-bar-title">Comparateur de DA</span>
+      <span class="da-bar-sub" id="da-active-desc">A · Datasheet d'Ingénierie (PR-21)</span>
+    </div>
+    <div class="da-switcher" role="tablist">
+      <button class="da-btn active" data-set-theme="datasheet" role="tab" aria-selected="true">A · Datasheet</button>
+      <button class="da-btn" data-set-theme="editorial" role="tab" aria-selected="false">B · Revue Scientifique</button>
+      <button class="da-btn" data-set-theme="swiss" role="tab" aria-selected="false">C · Grille Suisse</button>
+    </div>
+  </div>
+
+  <main class="page">
+    <!-- METADATA STRIP -->
+    <div class="meta-strip">
+      <span>NOTE DE RECHERCHE · HOLO-OPTIMISE</span>
+      <span class="meta-sep">/</span>
+      <span>MODÈLE DE BASE : Hcompany/Holo-3.1-0.8B (Apache 2.0)</span>
+      <span class="meta-sep">/</span>
+      <span id="meta-generated">SOURCE : benchmarks_bundle.json</span>
+    </div>
+
+    <!-- HERO (PAPER HEADER, ZERO MARKETING) -->
+    <header class="hero">
+      <h1>Pousser un modèle GUI Grounding de 0,8B vers la frontière 4B–30B</h1>
+      <p class="hero-lead">
+        Distillation privilégiée (V2 OPD), restauration sélective Q/K (QK-Restore 0.75) et signal géométrique de cohérence de zoom (Zoom Consistency) appliqués à <code>Holo-3.1-0.8B</code>. Tous les scores ci-dessous proviennent directement des artefacts bruts <code>report.json</code> et <code>predictions.jsonl</code>, splits groupés par <code>SHA-256</code>.
+      </p>
+      <div class="resource-links">
+        <a class="res-link" href="#sec-pareto">Pareto Interactif</a>
+        <a class="res-link" href="#sec-table">Tableau Comparatif</a>
+        <a class="res-link" href="#sec-zc">Calibration Zoom Consistency</a>
+        <a class="res-link" href="#sec-deadends">Résultats Négatifs</a>
+      </div>
+
+      <!-- 4 VERIFIED HEADLINE METRICS -->
+      <div class="metrics-strip" id="headline-metrics"></div>
+    </header>
+
+    <!-- SECTION 1: PARETO FRONTIER (HOLO4 GRAMMAR, ZERO PURPLE) -->
+    <section class="section" id="sec-pareto">
+      <div class="section-kicker">01 · Frontière Précision / Latence</div>
+      <div class="section-head">
+        <div>
+          <h2>Compétitif sur la frontière, à une fraction du coût</h2>
+          <p class="section-desc">
+            Chaque point est issu d'un <code>report.json</code> vérifié. Les flèches matérialisent le gain net depuis la baseline officielle <code>Holo-3.1-0.8B</code>. Les latences A100 et L4 sont filtrables séparément.
+          </p>
+        </div>
+      </div>
+
+      <div class="pareto-grid">
+        <div>
+          <div class="pareto-sidebar" id="suite-tabs"></div>
+          <div class="gpu-filter">
+            <div class="gpu-filter-label">Filtre GPU (iso-matériel)</div>
+            <div class="segmented" id="gpu-filter">
+              <button class="seg-btn active" data-gpu="ALL">Tous</button>
+              <button class="seg-btn" data-gpu="A100">A100</button>
+              <button class="seg-btn" data-gpu="L4">L4</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pareto-card">
+          <div class="datasheet-strip" id="datasheet-strip"></div>
+          <div class="pareto-card-head">
+            <div>
+              <h3 class="pareto-card-title" id="pareto-title">—</h3>
+              <div class="pareto-card-sub" id="pareto-sub">—</div>
+            </div>
+            <div class="pareto-legend" id="pareto-legend"></div>
+          </div>
+
+          <div id="pareto-view-plot" class="pareto-stage">
+            <svg id="pareto-svg" class="pareto-svg" viewBox="0 0 820 410" role="img" aria-label="Graphique Pareto précision vs latence"></svg>
+            <div class="pareto-tooltip" id="pareto-tooltip"></div>
+          </div>
+
+          <div id="pareto-view-data" class="pareto-data-wrap" style="display:none;"></div>
+          <div id="pareto-view-notes" class="pareto-notes-wrap" style="display:none;"></div>
+
+          <div class="pareto-footer">
+            <div class="segmented" id="pareto-mode">
+              <button class="seg-btn active" data-view="plot">Plot</button>
+              <button class="seg-btn" data-view="data" id="pareto-data-btn">Data</button>
+              <button class="seg-btn" data-view="notes">Notes</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: BENCHMARK TABLE (HOLO-3.1 TABLE 1 + SCREENSPOT-PRO DETAILED VIEW) -->
+    <section class="section" id="sec-table">
+      <div class="section-kicker">02 · Tableau Comparatif &amp; Granularité</div>
+      <div class="section-head">
+        <div>
+          <h2>Résultats vérifiés sur 3 benchmarks</h2>
+          <p class="section-desc">
+            Vue Synthèse inspirée de Table 1 (colonne vedette encadrée, notes McNemar) ou Vue Détaillée par domaine logiciel (6 catégories ScreenSpot-Pro) et taille de cible UI.
+          </p>
+        </div>
+        <div class="segmented" id="table-view-toggle">
+          <button class="seg-btn active" data-tview="simple">Simple View</button>
+          <button class="seg-btn" data-tview="detailed">Detailed View (SS-Pro 1 581)</button>
+        </div>
+      </div>
+
+      <div class="table-wrap" id="benchmark-table-wrap"></div>
+      <div class="table-footnotes" id="table-footnotes"></div>
+    </section>
+
+    <!-- SECTION 3: ZOOM CONSISTENCY + DEAD ENDS -->
+    <section class="section" id="sec-zc">
+      <div class="section-kicker">03 · Signal Géométrique &amp; Résultats Négatifs</div>
+      <div class="split-2">
+        <div class="panel">
+          <h3>Zoom Consistency (zc) — Calibration gratuite</h3>
+          <p class="panel-sub">
+            Séparation observée sur les 1 581 écrans de <code>ScreenSpot-Pro</code> (<code>full_sspro_v2opd27_qk75_zc</code>) sans aucun entraînement de calibration.
+          </p>
+          <div class="zc-gate-row" id="zc-gates"></div>
+          <svg id="zc-svg" viewBox="0 0 520 220" style="width:100%; height:auto; display:block;" role="img" aria-label="Précision par tranche de Zoom Consistency"></svg>
+          <div class="margin-note" id="zc-note"></div>
+        </div>
+
+        <div class="panel" id="sec-deadends">
+          <h3>Cimetière des impasses prouvées</h3>
+          <p class="panel-sub">
+            Toutes les pistes testées qui ont régressé en évaluation appariée, conservées pour la reproductibilité.
+          </p>
+          <div id="deadends-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const THEME_META = {
+      datasheet: "A · Datasheet (PR-21 · Orange + Teal)",
+      editorial: "B · Revue Scientifique (Newsreader + Booktabs)",
+      swiss: "C · Grille Suisse (Noir/Blanc + Bleu Acier)",
+    };
+
+    let BUNDLE = null;
+    let activeSuiteId = "screenspot_pro_full";
+    let activeGpu = "ALL";
+    let activeParetoView = "plot";
+    let activeTableView = "simple";
+
+    function fmtP(p) {
+      if (p == null) return "—";
+      if (p < 1e-4) return p.toExponential(2);
+      return p.toFixed(4);
+    }
+
+    function fmtDelta(d) {
+      if (d == null) return "—";
+      return (d >= 0 ? "+" : "") + d.toFixed(2) + " pts";
+    }
+
+    function cssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    function roleColor(role) {
+      if (role === "ours_router" || role === "ours_zoom") return cssVar("--accent");
+      if (role === "ours_1pass") return cssVar("--accent-2");
+      if (role === "reference") return cssVar("--ref-color");
+      return cssVar("--base-color");
+    }
+
+    function renderHeadlineMetrics() {
+      const ssFull = BUNDLE.suites.screenspot_pro_full.runs;
+      const oswg = BUNDLE.suites.osworld_g_full.runs;
+      const ssv2 = BUNDLE.suites.screenspot_v2_confirm.runs;
+
+      const bestSS = ssFull.find(r => r.run_id === "full_sspro_router_2spec_v2_base") || ssFull[ssFull.length - 1];
+      const bestOSWG = oswg.find(r => r.run_id === "full_oswg_v2opd27_qk75_zc") || oswg[oswg.length - 1];
+      const bestSSv2 = ssv2.find(r => r.run_id === "devconfirm_v2opd27_qk75_1pass") || ssv2[ssv2.length - 1];
+      const fast1p = oswg.find(r => r.run_id === "full_oswg_v2opd27_qk75_1pass");
+
+      const items = [
+        {
+          label: "ScreenSpot-Pro (n=1 581)",
+          value: bestSS.accuracy_pct.toFixed(2) + "%",
+          cls: "accent",
+          delta: `${fmtDelta(bestSS.paired?.delta_pts)} vs Base · p=${fmtP(bestSS.paired?.mcnemar_p)}`,
+          src: `run: ${bestSS.run_id}`,
+        },
+        {
+          label: "OSWorld-G Full (n=470)",
+          value: bestOSWG.accuracy_pct.toFixed(2) + "%",
+          cls: "accent",
+          delta: `${fmtDelta(bestOSWG.paired?.delta_pts)} vs Base · p=${fmtP(bestOSWG.paired?.mcnemar_p)}`,
+          src: `run: ${bestOSWG.run_id}`,
+        },
+        {
+          label: "ScreenSpot-v2 (n=379)",
+          value: bestSSv2.accuracy_pct.toFixed(2) + "%",
+          cls: "accent2",
+          delta: `${fmtDelta(bestSSv2.paired?.delta_pts)} (1-passe) · p=${fmtP(bestSSv2.paired?.mcnemar_p)}`,
+          src: `run: ${bestSSv2.run_id}`,
+        },
+        {
+          label: "Latence 1-passe (A100)",
+          value: Math.round(fast1p.p50_ms) + " ms",
+          cls: "accent2",
+          delta: `57.66% OSWorld-G (+6.38 pts) · 0.0% parse fail`,
+          src: `run: ${fast1p.run_id}`,
+        },
+      ];
+
+      document.getElementById("headline-metrics").innerHTML = items.map(it => `
+        <div class="metric-cell">
+          <div class="metric-label">${it.label}</div>
+          <div class="metric-value ${it.cls}">${it.value}</div>
+          <div class="metric-delta">${it.delta}</div>
+          <div class="metric-src">${it.src}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderSuiteTabs() {
+      const order = ["screenspot_pro_full", "osworld_g_full", "screenspot_pro_seed42", "screenspot_v2_confirm"];
+      const el = document.getElementById("suite-tabs");
+      el.innerHTML = order.map(id => {
+        const s = BUNDLE.suites[id];
+        return `
+          <button class="suite-tab ${id === activeSuiteId ? "active" : ""}" data-suite="${id}">
+            ${s.title}
+            <small>n = ${s.n.toLocaleString("fr-FR")} · ${s.runs.length} runs</small>
+          </button>
+        `;
+      }).join("");
+
+      el.querySelectorAll(".suite-tab").forEach(btn => {
+        btn.addEventListener("click", () => {
+          activeSuiteId = btn.dataset.suite;
+          renderSuiteTabs();
+          renderPareto();
+        });
+      });
+    }
+
+    function filteredRuns(suite) {
+      if (activeGpu === "ALL") return suite.runs;
+      return suite.runs.filter(r => r.gpu.includes(activeGpu));
+    }
+
+    function renderPareto() {
+      const suite = BUNDLE.suites[activeSuiteId];
+      const runs = filteredRuns(suite);
+
+      document.getElementById("pareto-title").textContent = suite.title;
+      document.getElementById("pareto-sub").textContent = suite.subtitle;
+      document.getElementById("pareto-data-btn").textContent = `Data (${runs.length})`;
+
+      const sha = Object.entries(BUNDLE.manifest)
+        .map(([k, v]) => `${k.replace(".jsonl", "")}:${v.sha256.slice(0, 8)}`)
+        .join(" · ");
+      document.getElementById("datasheet-strip").innerHTML = `
+        <span>FIG.01 · PARETO PRÉCISION / LATENCE P50</span>
+        <span>GPU: ${activeGpu} · N=${suite.n} · ${sha}</span>
+      `;
+
+      const legendItems = [
+        { label: "Ours (Zoom / Router)", col: cssVar("--accent") },
+        { label: "Ours (1-passe)", col: cssVar("--accent-2") },
+        { label: "Baseline 0.8B", col: cssVar("--base-color") },
+      ];
+      if (runs.some(r => r.role === "reference")) {
+        legendItems.push({ label: "Réf. 4B (5x)", col: cssVar("--ref-color") });
+      }
+      document.getElementById("pareto-legend").innerHTML = legendItems.map(li => `
+        <span class="legend-item">
+          <span class="legend-dot" style="background:${li.col}"></span>${li.label}
+        </span>
+      `).join("");
+
+      // Toggle Plot / Data / Notes views
+      document.getElementById("pareto-view-plot").style.display = activeParetoView === "plot" ? "block" : "none";
+      document.getElementById("pareto-view-data").style.display = activeParetoView === "data" ? "block" : "none";
+      document.getElementById("pareto-view-notes").style.display = activeParetoView === "notes" ? "block" : "none";
+
+      if (activeParetoView === "data") {
+        document.getElementById("pareto-view-data").innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Modèle / Stratégie</th>
+                <th>GPU</th>
+                <th>Précision</th>
+                <th>CI 95 %</th>
+                <th>Delta</th>
+                <th>McNemar p</th>
+                <th>P50 (ms)</th>
+                <th>Passes</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${runs.map(r => `
+                <tr>
+                  <td><strong>${r.label}</strong></td>
+                  <td class="mono muted">${r.gpu}</td>
+                  <td class="mono"><strong>${r.accuracy_pct.toFixed(2)}%</strong></td>
+                  <td class="mono muted">[${r.ci_low_pct.toFixed(1)}, ${r.ci_high_pct.toFixed(1)}]</td>
+                  <td class="mono ${r.paired && r.paired.delta_pts > 0 ? "pos" : "muted"}">${fmtDelta(r.paired?.delta_pts)}</td>
+                  <td class="mono muted">${fmtP(r.paired?.mcnemar_p)}</td>
+                  <td class="mono">${Math.round(r.p50_ms)}</td>
+                  <td class="mono muted">${r.mean_passes.toFixed(2)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+        return;
+      }
+
+      if (activeParetoView === "notes") {
+        document.getElementById("pareto-view-notes").innerHTML = `
+          <p><strong>Protocole de mesure</strong> : chaque point correspond exactement à un fichier <code>report.json</code> et <code>predictions.jsonl</code> sur Google Drive. Les p-values proviennent du test binomial exact de McNemar apparié sur les mêmes identifiants d'exemples.</p>
+          <p><strong>Séparation matériel</strong> : les runs rapides (<code>132 ms</code>, <code>205 ms</code>, <code>271 ms</code>, <code>813 ms</code>) ont été mesurés sur NVIDIA <code>A100</code> avec batching homogène par résolution ; les autres sur NVIDIA <code>L4</code>. Utiliser le filtre GPU à gauche pour comparer strictement à matériel identique.</p>
+          <p><strong>Intégrité anti-fuite (SHA-256)</strong> : <code>${sha || "manifest.json"}</code>.</p>
+        `;
+        return;
+      }
+
+      // Render SVG Pareto plot
+      const svg = document.getElementById("pareto-svg");
+      if (!runs.length) {
+        svg.innerHTML = `<text x="410" y="205" text-anchor="middle" fill="${cssVar("--ink-muted")}" font-size="13">Aucun run pour ce filtre GPU.</text>`;
+        return;
+      }
+
+      const W = 820, H = 410;
+      const m = { t: 24, r: 34, b: 52, l: 58 };
+      const pw = W - m.l - m.r;
+      const ph = H - m.t - m.b;
+
+      const xs = runs.map(r => r.p50_ms);
+      const ys = runs.map(r => r.accuracy_pct);
+      const xmin = 0;
+      const xmax = Math.max(...xs) * 1.12;
+      const ymin = Math.floor((Math.min(...ys) - 2.5) / 2) * 2;
+      const ymax = Math.ceil((Math.max(...ys) + 2.5) / 2) * 2;
+
+      const sx = v => m.l + ((v - xmin) / Math.max(xmax - xmin, 1)) * pw;
+      const sy = v => m.t + ph - ((v - ymin) / Math.max(ymax - ymin, 1)) * ph;
+
+      const borderCol = cssVar("--border");
+      const plotBg = cssVar("--plot-bg");
+      const inkMuted = cssVar("--ink-muted");
+      const ink = cssVar("--ink");
+      const accent = cssVar("--accent");
+      const fontMono = cssVar("--font-mono");
+
+      let html = `
+        <defs>
+          <marker id="arrow-delta" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="${accent}" opacity="0.65"></path>
+          </marker>
+        </defs>
+        <rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="${plotBg}" stroke="${borderCol}" stroke-width="1"/>
+      `;
+
+      // Horizontal & vertical gridlines
+      for (let i = 0; i <= 5; i++) {
+        const yv = ymin + (i / 5) * (ymax - ymin);
+        const py = sy(yv);
+        html += `<line x1="${m.l}" y1="${py.toFixed(1)}" x2="${m.l + pw}" y2="${py.toFixed(1)}" stroke="${borderCol}" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/>`;
+        html += `<text x="${m.l - 10}" y="${(py + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="11" fill="${inkMuted}">${yv.toFixed(0)}%</text>`;
+      }
+      for (let i = 0; i <= 5; i++) {
+        const xv = xmin + (i / 5) * (xmax - xmin);
+        const px = sx(xv);
+        html += `<line x1="${px.toFixed(1)}" y1="${m.t}" x2="${px.toFixed(1)}" y2="${m.t + ph}" stroke="${borderCol}" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>`;
+        const tickX = i === 0 ? px + 10 : px;
+        html += `<text x="${tickX.toFixed(1)}" y="${m.t + ph + 19}" text-anchor="middle" font-family="${fontMono}" font-size="11" fill="${inkMuted}">${Math.round(xv)} ms</text>`;
+      }
+
+      // Pareto frontier line (non-dominated points sorted by latency asc)
+      const sorted = [...runs].sort((a, b) => a.p50_ms - b.p50_ms);
+      const frontier = [];
+      let bestY = -Infinity;
+      for (const r of sorted) {
+        if (r.accuracy_pct > bestY) {
+          frontier.push(r);
+          bestY = r.accuracy_pct;
+        }
+      }
+      if (frontier.length >= 2) {
+        const dPath = frontier.map((r, i) => `${i === 0 ? "M" : "L"} ${sx(r.p50_ms).toFixed(1)} ${sy(r.accuracy_pct).toFixed(1)}`).join(" ");
+        html += `<path d="${dPath}" fill="none" stroke="${ink}" stroke-width="1.4" opacity="0.45"/>`;
+      }
+
+      // Delta arrow from baseline to best ours
+      const baseRun = runs.find(r => r.run_id === suite.baseline_run_id);
+      const oursBest = runs.filter(r => r.role.startsWith("ours")).sort((a, b) => b.accuracy_pct - a.accuracy_pct)[0];
+      if (baseRun && oursBest && baseRun.run_id !== oursBest.run_id) {
+        const x1 = sx(baseRun.p50_ms), y1 = sy(baseRun.accuracy_pct);
+        const x2 = sx(oursBest.p50_ms), y2 = sy(oursBest.accuracy_pct);
+        const dx = x2 - x1, dy = y2 - y1;
+        const dist = Math.hypot(dx, dy) || 1;
+        const pad = 12;
+        html += `<line x1="${(x1 + dx / dist * pad).toFixed(1)}" y1="${(y1 + dy / dist * pad).toFixed(1)}" x2="${(x2 - dx / dist * pad).toFixed(1)}" y2="${(y2 - dy / dist * pad).toFixed(1)}" stroke="${accent}" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.65" marker-end="url(#arrow-delta)"/>`;
+      }
+
+      // Deterministic 2D collision-free label placement
+      const placedBoxes = [];
+      const pointCoords = runs.map(r => ({ px: sx(r.p50_ms), py: sy(r.accuracy_pct) }));
+      function overlaps(box, others) {
+        if (box.x1 < m.l + 4 || box.x2 > m.l + pw - 4 || box.y1 < m.t + 4 || box.y2 > m.t + ph - 4) return true;
+        for (const o of others) {
+          if (!(box.x2 < o.x1 || box.x1 > o.x2 || box.y2 < o.y1 || box.y1 > o.y2)) return true;
+        }
+        for (const pt of pointCoords) {
+          if (pt.px >= box.x1 - 7 && pt.px <= box.x2 + 7 && pt.py >= box.y1 - 7 && pt.py <= box.y2 + 7) return true;
+        }
+        return false;
+      }
+
+      // Data points + labels
+      runs.forEach((r, idx) => {
+        const px = sx(r.p50_ms);
+        const py = sy(r.accuracy_pct);
+        const col = roleColor(r.role);
+        const isHero = r.role === "ours_router" || r.role === "ours_zoom" || r.role === "ours_1pass";
+        const rad = isHero ? 6.5 : 5;
+        const textStr = `${r.short_label} (${r.accuracy_pct.toFixed(1)}%)`;
+        const estW = textStr.length * 6.6 + 8;
+        const estH = 14;
+
+        const candidates = [
+          { anchor: "start", lx: px + 10, ly: py - 8 },
+          { anchor: "end",   lx: px - 10, ly: py - 8 },
+          { anchor: "start", lx: px + 10, ly: py + 15 },
+          { anchor: "end",   lx: px - 10, ly: py + 15 },
+          { anchor: "start", lx: px + 10, ly: py - 24 },
+          { anchor: "end",   lx: px - 10, ly: py - 24 },
+          { anchor: "start", lx: px + 10, ly: py + 30 },
+          { anchor: "end",   lx: px - 10, ly: py + 30 },
+        ];
+        let chosen = candidates[0];
+        let chosenBox = null;
+        for (const c of candidates) {
+          const x1 = c.anchor === "start" ? c.lx : c.lx - estW;
+          const box = { x1, x2: x1 + estW, y1: c.ly - estH + 2, y2: c.ly + 2 };
+          if (!overlaps(box, placedBoxes)) {
+            chosen = c;
+            chosenBox = box;
+            break;
+          }
+        }
+        if (!chosenBox) {
+          const x1 = chosen.anchor === "start" ? chosen.lx : chosen.lx - estW;
+          chosenBox = { x1, x2: x1 + estW, y1: chosen.ly - estH + 2, y2: chosen.ly + 2 };
+        }
+        placedBoxes.push(chosenBox);
+
+        html += `
+          <g class="pt-group" data-idx="${idx}" style="cursor:pointer">
+            ${isHero ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${rad + 4}" fill="${col}" opacity="0.14"/>` : ""}
+            <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${rad}" fill="${col}" stroke="${plotBg}" stroke-width="1.5"/>
+            <text x="${chosen.lx.toFixed(1)}" y="${chosen.ly.toFixed(1)}" text-anchor="${chosen.anchor}" font-family="${fontMono}" font-size="11" font-weight="${isHero ? 600 : 400}" fill="${isHero ? ink : inkMuted}">
+              ${textStr}
+            </text>
+          </g>
+        `;
+      });
+
+      html += `<text x="${m.l + pw / 2}" y="${H - 10}" text-anchor="middle" font-family="${fontMono}" font-size="11.5" fill="${inkMuted}">← Plus rapide · Latence médiane P50 (ms / clic)</text>`;
+      html += `<text x="16" y="${m.t + ph / 2}" text-anchor="middle" transform="rotate(-90 16 ${m.t + ph / 2})" font-family="${fontMono}" font-size="11.5" fill="${inkMuted}">Précision (%)</text>`;
+
+      svg.innerHTML = html;
+
+      // Hover tooltips
+      const tip = document.getElementById("pareto-tooltip");
+      const stage = document.getElementById("pareto-view-plot");
+      svg.querySelectorAll(".pt-group").forEach(g => {
+        g.addEventListener("mouseenter", e => {
+          const r = runs[Number(g.dataset.idx)];
+          tip.innerHTML = `
+            <div style="font-weight:600;margin-bottom:4px;">${r.label}</div>
+            <div>Précision : <strong>${r.accuracy_pct.toFixed(2)}%</strong> [${r.ci_low_pct.toFixed(1)}–${r.ci_high_pct.toFixed(1)}]</div>
+            <div>Delta : ${fmtDelta(r.paired?.delta_pts)} (p=${fmtP(r.paired?.mcnemar_p)})</div>
+            <div>Latence P50 : ${Math.round(r.p50_ms)} ms (${r.gpu}) · ${r.mean_passes.toFixed(2)} passes</div>
+            <div>Icône / Texte : ${r.icon_pct ?? "—"}% / ${r.text_pct ?? "—"}%</div>
+          `;
+          const rect = stage.getBoundingClientRect();
+          tip.style.left = Math.min(rect.width - 300, Math.max(12, e.clientX - rect.left + 14)) + "px";
+          tip.style.top = Math.max(10, e.clientY - rect.top - 70) + "px";
+          tip.classList.add("show");
+        });
+        g.addEventListener("mouseleave", () => tip.classList.remove("show"));
+      });
+    }
+
+    function renderBenchmarkTable() {
+      const wrap = document.getElementById("benchmark-table-wrap");
+      const foot = document.getElementById("table-footnotes");
+
+      if (activeTableView === "simple") {
+        // Table 1 style (Hcompany/Holo-3.1-0.8B)
+        const ssBase = BUNDLE.suites.screenspot_pro_full.runs.find(r => r.run_id === "full_sspro_08b_baseline");
+        const ssReg = BUNDLE.suites.screenspot_pro_full.runs.find(r => r.run_id === "full_sspro_v2opd27_qk75_reground");
+        const ssZc = BUNDLE.suites.screenspot_pro_full.runs.find(r => r.run_id === "full_sspro_v2opd27_qk75_zc");
+        const ssRtr = BUNDLE.suites.screenspot_pro_full.runs.find(r => r.run_id === "full_sspro_router_2spec_v2_base");
+
+        const osBase = BUNDLE.suites.osworld_g_full.runs.find(r => r.run_id === "full_oswg_08b_baseline");
+        const os1p = BUNDLE.suites.osworld_g_full.runs.find(r => r.run_id === "full_oswg_v2opd27_qk75_1pass");
+        const osReg = BUNDLE.suites.osworld_g_full.runs.find(r => r.run_id === "full_oswg_v2opd27_qk75_reground");
+        const osZc = BUNDLE.suites.osworld_g_full.runs.find(r => r.run_id === "full_oswg_v2opd27_qk75_zc");
+
+        const v2Base = BUNDLE.suites.screenspot_v2_confirm.runs.find(r => r.run_id === "devconfirm_08b_baseline");
+        const v21p = BUNDLE.suites.screenspot_v2_confirm.runs.find(r => r.run_id === "devconfirm_v2opd27_qk75_1pass");
+
+        const avgBase = ((ssBase.accuracy_pct + osBase.accuracy_pct + v2Base.accuracy_pct) / 3).toFixed(2);
+        const avgOurs = ((ssRtr.accuracy_pct + osZc.accuracy_pct + v21p.accuracy_pct) / 3).toFixed(2);
+
+        wrap.innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Benchmark / Sous-métrique</th>
+                <th>Base 0.8B<br/><span class="muted">1-passe</span></th>
+                <th>V2-OPD QK75<br/><span class="muted">1-passe</span></th>
+                <th>V2-OPD QK75<br/><span class="muted">Reground</span></th>
+                <th class="col-featured">Holo-0.8B (Ours)<br/><span>Meilleur ZC / Routeur</span></th>
+                <th>Delta vs Base<br/><span class="muted">McNemar p</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="group-row"><td colspan="6">Synthèse (Moyenne 3 benchmarks vérifiés)</td></tr>
+              <tr class="summary-row">
+                <td>Moyenne globale (SS-Pro + OSWorld-G + SS-v2)</td>
+                <td class="mono">${avgBase}%</td>
+                <td class="mono muted">—</td>
+                <td class="mono muted">—</td>
+                <td class="mono col-featured"><span class="win-score">${avgOurs}%</span></td>
+                <td class="mono pos">+${(Number(avgOurs) - Number(avgBase)).toFixed(2)} pts</td>
+              </tr>
+
+              <tr class="group-row"><td colspan="6">ScreenSpot-Pro Full (n = 1 581 · 4K pro desktop)</td></tr>
+              <tr>
+                <td>Global</td>
+                <td class="mono">${ssBase.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono muted">—</td>
+                <td class="mono">${ssReg.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono col-featured"><span class="win-score">${ssRtr.accuracy_pct.toFixed(2)}%</span></td>
+                <td class="mono pos">${fmtDelta(ssRtr.paired.delta_pts)} <span class="muted">(p=${fmtP(ssRtr.paired.mcnemar_p)})</span></td>
+              </tr>
+              <tr>
+                <td>Icônes (micro-cibles)</td>
+                <td class="mono">${ssBase.icon_pct.toFixed(2)}%</td>
+                <td class="mono muted">—</td>
+                <td class="mono">${ssReg.icon_pct.toFixed(2)}%</td>
+                <td class="mono col-featured"><span class="win-score">${ssRtr.icon_pct.toFixed(2)}%</span></td>
+                <td class="mono pos">+${(ssRtr.icon_pct - ssBase.icon_pct).toFixed(2)} pts</td>
+              </tr>
+              <tr>
+                <td>Texte</td>
+                <td class="mono">${ssBase.text_pct.toFixed(2)}%</td>
+                <td class="mono muted">—</td>
+                <td class="mono">${ssReg.text_pct.toFixed(2)}%</td>
+                <td class="mono col-featured"><span class="win-score">${ssRtr.text_pct.toFixed(2)}%</span></td>
+                <td class="mono pos">+${(ssRtr.text_pct - ssBase.text_pct).toFixed(2)} pts</td>
+              </tr>
+
+              <tr class="group-row"><td colspan="6">OSWorld-G Full (n = 470 · Ubuntu desktop)</td></tr>
+              <tr>
+                <td>Global</td>
+                <td class="mono">${osBase.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono">${os1p.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono">${osReg.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono col-featured"><span class="win-score">${osZc.accuracy_pct.toFixed(2)}%</span></td>
+                <td class="mono pos">${fmtDelta(osZc.paired.delta_pts)} <span class="muted">(p=${fmtP(osZc.paired.mcnemar_p)})</span></td>
+              </tr>
+              <tr>
+                <td>Latence médiane P50</td>
+                <td class="mono muted">${Math.round(osBase.p50_ms)} ms (L4)</td>
+                <td class="mono pos">${Math.round(os1p.p50_ms)} ms (A100)</td>
+                <td class="mono">${Math.round(osReg.p50_ms)} ms (A100)</td>
+                <td class="mono col-featured">${Math.round(osZc.p50_ms)} ms (L4)</td>
+                <td class="mono muted">0.00% parse fail</td>
+              </tr>
+
+              <tr class="group-row"><td colspan="6">ScreenSpot-v2 Confirm (n = 379 · SHA-256)</td></tr>
+              <tr>
+                <td>Global (1-passe drop-in)</td>
+                <td class="mono">${v2Base.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono">${v21p.accuracy_pct.toFixed(2)}%</td>
+                <td class="mono muted">—</td>
+                <td class="mono col-featured"><span class="win-score">${v21p.accuracy_pct.toFixed(2)}%</span></td>
+                <td class="mono pos">${fmtDelta(v21p.paired.delta_pts)} <span class="muted">(p=${fmtP(v21p.paired.mcnemar_p)})</span></td>
+              </tr>
+            </tbody>
+          </table>
+        `;
+        foot.innerHTML = `
+          1. Tous les scores sont calculés par <code>analysis/build_benchmark_bundle.py</code> directement depuis les <code>report.json</code> / <code>predictions.jsonl</code> vérifiés.<br/>
+          2. Mono-modèle 0.8B <code>V2-OPD-27B-QK75 ZC</code> sur ScreenSpot-Pro Full : <strong>${ssZc.accuracy_pct.toFixed(2)}%</strong> (+11.01 pts, p=${fmtP(ssZc.paired.mcnemar_p)}) ; Routeur 2× 0.8B : <strong>${ssRtr.accuracy_pct.toFixed(2)}%</strong>.
+        `;
+      } else {
+        // Detailed View: ScreenSpot-Pro 2-tier header (Domains + Bbox sizes) + OSWorld expandable rows
+        const runs = BUNDLE.suites.screenspot_pro_full.runs;
+        const doms = ["Development", "Creative", "CAD", "Scientific", "Office", "OS"];
+        const bboxes = ["Micro (<0.05%)", "Small (0.05-0.2%)", "Medium (0.2-1%)", "Large (>1%)"];
+
+        wrap.innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th rowspan="2">Modèle / Stratégie (n = 1 581)</th>
+                <th colspan="${doms.length}" style="text-align:center;">6 Domaines ScreenSpot-Pro</th>
+                <th colspan="3" style="text-align:center;">Taille Bbox</th>
+                <th rowspan="2">AVG ▼</th>
+              </tr>
+              <tr>
+                ${doms.map(d => `<th>${d.slice(0, 4)}</th>`).join("")}
+                <th>Micro</th>
+                <th>Small</th>
+                <th>Med</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${runs.map((r, i) => `
+                <tr>
+                  <td>
+                    <button class="expand-btn" data-expand="det-${i}" aria-label="Détails">▶</button>
+                    <strong>${r.short_label}</strong> <span class="mono muted">(${r.gpu})</span>
+                  </td>
+                  ${doms.map(d => `<td class="mono">${r.domain_breakdown?.[d]?.pct?.toFixed(1) ?? "—"}</td>`).join("")}
+                  <td class="mono">${r.bbox_breakdown?.[bboxes[0]]?.pct?.toFixed(1) ?? "—"}</td>
+                  <td class="mono">${r.bbox_breakdown?.[bboxes[1]]?.pct?.toFixed(1) ?? "—"}</td>
+                  <td class="mono">${r.bbox_breakdown?.[bboxes[2]]?.pct?.toFixed(1) ?? "—"}</td>
+                  <td class="mono ${r.role === "ours_router" ? "col-featured" : ""}"><strong>${r.accuracy_pct.toFixed(2)}%</strong></td>
+                </tr>
+                <tr class="detail-row" id="det-${i}">
+                  <td colspan="${doms.length + 5}">
+                    run_id: <strong>${r.run_id}</strong> · CI 95 %: [${r.ci_low_pct.toFixed(2)}%, ${r.ci_high_pct.toFixed(2)}%] ·
+                    Icône: ${r.icon_pct}% · Texte: ${r.text_pct}% ·
+                    Delta apparié: ${fmtDelta(r.paired?.delta_pts)} (+${r.paired?.n01_improved ?? 0} / -${r.paired?.n10_regressed ?? 0}, McNemar p=${fmtP(r.paired?.mcnemar_p)}) ·
+                    Latence P50: ${Math.round(r.p50_ms)} ms · Passes: ${r.mean_passes}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+        wrap.querySelectorAll(".expand-btn").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const row = document.getElementById(btn.dataset.expand);
+            const open = row.classList.toggle("open");
+            btn.textContent = open ? "▼" : "▶";
+          });
+        });
+        foot.innerHTML = `
+          Cliquer sur <code>▶</code> dans n'importe quelle ligne pour afficher l'intervalle de confiance bootstrap 95 %, le détail apparié <code>+n01 / -n10</code> et le <code>run_id</code> brut.
+        `;
+      }
+    }
+
+    function renderZoomConsistency() {
+      const zc = BUNDLE.zoom_consistency;
+      if (!zc) return;
+
+      document.getElementById("zc-gates").innerHTML = `
+        <div>
+          <div class="zc-stat-k">Haute cohérence (zc ≥ 0.85 · ${zc.high_gate.share_pct}% des écrans)</div>
+          <div class="zc-stat-v" style="color:var(--accent-2)">${zc.high_gate.accuracy_pct.toFixed(1)}%</div>
+          <div class="mono muted" style="font-size:11.5px;">n = ${zc.high_gate.n.toLocaleString("fr-FR")} écrans 4K</div>
+        </div>
+        <div>
+          <div class="zc-stat-k">Basse cohérence (zc &lt; 0.85 · ${zc.low_gate.share_pct}% des écrans)</div>
+          <div class="zc-stat-v" style="color:var(--neg-color)">${zc.low_gate.accuracy_pct.toFixed(1)}%</div>
+          <div class="mono muted" style="font-size:11.5px;">n = ${zc.low_gate.n.toLocaleString("fr-FR")} · écart +${zc.separation_pts.toFixed(1)} pts</div>
+        </div>
+      `;
+
+      const svg = document.getElementById("zc-svg");
+      const W = 520, H = 220, m = { t: 18, r: 16, b: 36, l: 42 };
+      const pw = W - m.l - m.r, ph = H - m.t - m.b;
+      const borderCol = cssVar("--border");
+      const inkMuted = cssVar("--ink-muted");
+      const ink = cssVar("--ink");
+      const accent = cssVar("--accent");
+      const accent2 = cssVar("--accent-2");
+      const fontMono = cssVar("--font-mono");
+
+      let out = `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="${cssVar("--plot-bg")}" stroke="${borderCol}"/>`;
+      for (let t = 0; t <= 4; t++) {
+        const yv = t * 25;
+        const py = m.t + ph - (yv / 100) * ph;
+        out += `<line x1="${m.l}" y1="${py}" x2="${m.l + pw}" y2="${py}" stroke="${borderCol}" stroke-dasharray="3 3" opacity="0.7"/>`;
+        out += `<text x="${m.l - 8}" y="${py + 4}" text-anchor="end" font-family="${fontMono}" font-size="10.5" fill="${inkMuted}">${yv}%</text>`;
+      }
+
+      const bw = pw / zc.bins.length;
+      zc.bins.forEach((b, i) => {
+        const barW = bw * 0.56;
+        const bx = m.l + i * bw + (bw - barW) / 2;
+        const bh = (b.accuracy_pct / 100) * ph;
+        const by = m.t + ph - bh;
+        const col = i >= 3 ? accent2 : accent;
+        out += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}" rx="2"/>`;
+        out += `<text x="${(bx + barW / 2).toFixed(1)}" y="${(by - 5).toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="11" font-weight="600" fill="${ink}">${b.accuracy_pct.toFixed(1)}%</text>`;
+        out += `<text x="${(bx + barW / 2).toFixed(1)}" y="${m.t + ph + 16}" text-anchor="middle" font-family="${fontMono}" font-size="10.5" fill="${inkMuted}">${b.label}</text>`;
+        out += `<text x="${(bx + barW / 2).toFixed(1)}" y="${m.t + ph + 29}" text-anchor="middle" font-family="${fontMono}" font-size="9.5" fill="${inkMuted}">n=${b.n}</text>`;
+      });
+
+      svg.innerHTML = out;
+      document.getElementById("zc-note").innerHTML = `
+        Signal purement géométrique <code>zc = max(0, 1 - 2 · drift / diag)</code> : sur les 82 % d'écrans où le zoom confirme le clic global, <code>0.8B</code> atteint <strong>69,5 %</strong> (niveau <code>Holo-3.1-4B</code>).
+      `;
+    }
+
+    function renderDeadEnds() {
+      document.getElementById("deadends-list").innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Piste écartée</th>
+              <th>Delta</th>
+              <th>Cause racine</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${BUNDLE.dead_ends.map(d => `
+              <tr>
+                <td><strong>${d.name}</strong><div class="mono muted" style="font-size:11px;">${d.benchmark}</div></td>
+                <td class="mono neg">${d.delta}</td>
+                <td style="white-space:normal;font-size:12.5px;color:var(--ink-secondary);text-align:left;">${d.cause}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderAll() {
+      renderHeadlineMetrics();
+      renderSuiteTabs();
+      renderPareto();
+      renderBenchmarkTable();
+      renderZoomConsistency();
+      renderDeadEnds();
+    }
+
+    // Bind theme switcher
+    document.querySelectorAll("[data-set-theme]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const theme = btn.dataset.setTheme;
+        document.documentElement.setAttribute("data-theme", theme);
+        document.querySelectorAll("[data-set-theme]").forEach(b => {
+          b.classList.toggle("active", b === btn);
+          b.setAttribute("aria-selected", b === btn ? "true" : "false");
+        });
+        document.getElementById("da-active-desc").textContent = THEME_META[theme];
+        if (BUNDLE) {
+          renderPareto();
+          renderZoomConsistency();
+        }
+      });
+    });
+
+    // Bind GPU filter
+    document.querySelectorAll("#gpu-filter .seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeGpu = btn.dataset.gpu;
+        document.querySelectorAll("#gpu-filter .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+        renderPareto();
+      });
+    });
+
+    // Bind Pareto mode (Plot / Data / Notes)
+    document.querySelectorAll("#pareto-mode .seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeParetoView = btn.dataset.view;
+        document.querySelectorAll("#pareto-mode .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+        renderPareto();
+      });
+    });
+
+    // Bind Table view (Simple / Detailed)
+    document.querySelectorAll("#table-view-toggle .seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeTableView = btn.dataset.tview;
+        document.querySelectorAll("#table-view-toggle .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+        renderBenchmarkTable();
+      });
+    });
+
+    // Load verified JSON bundle
+    fetch("./data/benchmarks_bundle.json")
+      .then(r => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(data => {
+        BUNDLE = data;
+        document.getElementById("meta-generated").textContent =
+          "BUNDLE VÉRIFIÉ · " + data.generated_at_utc.replace("T", " ").replace("+00:00", " UTC");
+        renderAll();
+      })
+      .catch(err => {
+        document.getElementById("headline-metrics").innerHTML =
+          `<div class="metric-cell" style="grid-column:1/-1;color:#B91C1C;">Erreur de chargement de benchmarks_bundle.json : ${err.message}</div>`;
+      });
+  </script>
+</body>
+</html>

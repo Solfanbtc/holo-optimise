@@ -1,0 +1,613 @@
+{
+ "_doc": "Overall ScreenSpot-Pro scores copied from the public leaderboard file (no re-evaluation). Refresh with analysis/build_publications.py --refresh-leaderboard.",
+ "source": {
+  "repo": "GUI-Agent/grounding-leaderboard",
+  "path": "results/screenspot_pro.json",
+  "commit": "b0f829d6babca25b57d8cf7d75679823b782c337",
+  "commit_date": "2026-12-02T03:31:25Z",
+  "url": "https://github.com/GUI-Agent/grounding-leaderboard/blob/b0f829d6babca25b57d8cf7d75679823b782c337/results/screenspot_pro.json",
+  "accessed": "2026-12-02"
+ },
+ "entries": [
+  {
+   "name": "GAMA-Cascade",
+   "avg": 85.71,
+   "text": 92.94,
+   "icon": 74.01
+  },
+  {
+   "name": "GroundCascade (Indeed-UI-32B + KV-Ground-8B)",
+   "avg": 85.14,
+   "text": 92.12,
+   "icon": 73.84
+  },
+  {
+   "name": "GroundCascade (Indeed-UI-32B + Indeed-UI-8B)",
+   "avg": 85.01,
+   "text": 92.43,
+   "icon": 73.01
+  },
+  {
+   "name": "Indeed-UI-32B-zoomin",
+   "avg": 82.73,
+   "text": 90.38,
+   "icon": 70.36
+  },
+  {
+   "name": "Indeed-UI-8B-zoom-in",
+   "avg": 80.96,
+   "text": 89.87,
+   "icon": 66.56
+  },
+  {
+   "name": "KV-Ground-8B + Qwen3.5-27B Consistency Router",
+   "avg": 80.9,
+   "text": 90.38,
+   "icon": 65.56
+  },
+  {
+   "name": "KV-Ground-GuiOwl1.5-0315-8B-ZoomIn",
+   "avg": 80.52,
+   "text": 89.97,
+   "icon": 65.23
+  },
+  {
+   "name": "Holo2-235B-A22B (Agentic)",
+   "avg": 78.49,
+   "text": 78.81,
+   "icon": 77.98
+  },
+  {
+   "name": "MAI-UI-32B (MVP)",
+   "avg": 77.46,
+   "text": 88.25,
+   "icon": 60.0
+  },
+  {
+   "name": "AdaZoom-GUI-4B (cond. zoom-in, refine w/ Qwen3.5-397B)",
+   "avg": 76.79,
+   "text": 90.07,
+   "icon": 55.3
+  },
+  {
+   "name": "KV-Ground-GuiOwl1.5-4B-0228-ZoomIn",
+   "avg": 76.41,
+   "text": 85.57,
+   "icon": 61.59
+  },
+  {
+   "name": "Holo2-30B-A3B (Agentic)",
+   "avg": 75.21,
+   "text": 76.46,
+   "icon": 73.18
+  },
+  {
+   "name": "MVP_Qwen3VL-32B",
+   "avg": 74.15,
+   "text": 88.04,
+   "icon": 51.66
+  },
+  {
+   "name": "MAI-UI-32B (Zoom In)",
+   "avg": 73.5,
+   "text": 85.36,
+   "icon": 54.3
+  },
+  {
+   "name": "Indeed-UI-8B",
+   "avg": 73.37,
+   "text": 83.62,
+   "icon": 56.79
+  },
+  {
+   "name": "Indeed-UI-32B",
+   "avg": 73.31,
+   "text": 85.26,
+   "icon": 53.97
+  },
+  {
+   "name": "KV-Ground-GuiOwl1.5-0315-8B",
+   "avg": 73.18,
+   "text": 83.52,
+   "icon": 56.46
+  },
+  {
+   "name": "Duvo Eye-1 (Holo-3.1-35B-A3B + LoRA)",
+   "avg": 72.93,
+   "text": 81.37,
+   "icon": 59.27
+  },
+  {
+   "name": "HuzzleWorld-3B (Zoom In)",
+   "avg": 72.42,
+   "text": 79.22,
+   "icon": 61.42
+  },
+  {
+   "name": "MAI-UI-8B (Zoom In)",
+   "avg": 71.92,
+   "text": 82.09,
+   "icon": 55.46
+  },
+  {
+   "name": "Holo2-8B (Agentic)",
+   "avg": 71.41,
+   "text": 71.03,
+   "icon": 72.02
+  },
+  {
+   "name": "HuzzleWorld-2B (Zoom In)",
+   "avg": 70.84,
+   "text": 80.35,
+   "icon": 55.46
+  },
+  {
+   "name": "AdaZoom-GUI-4B (conditional zoom-in)",
+   "avg": 70.59,
+   "text": 85.36,
+   "icon": 46.69
+  },
+  {
+   "name": "Holo2-235B-A22B",
+   "avg": 70.59,
+   "text": 70.11,
+   "icon": 71.36
+  },
+  {
+   "name": "KV-Ground-Qwen3VL-4B-ZoomIn",
+   "avg": 70.27,
+   "text": 84.34,
+   "icon": 47.52
+  },
+  {
+   "name": "UI-Venus-1-5-30B-A3B",
+   "avg": 69.64,
+   "text": 81.17,
+   "icon": 50.99
+  },
+  {
+   "name": "Holo2-4B (Agentic)",
+   "avg": 68.56,
+   "text": 69.4,
+   "icon": 67.22
+  },
+  {
+   "name": "UI-Venus-1-5-8B",
+   "avg": 68.44,
+   "text": 82.4,
+   "icon": 45.86
+  },
+  {
+   "name": "MAI-UI-32B",
+   "avg": 67.87,
+   "text": 83.01,
+   "icon": 43.38
+  },
+  {
+   "name": "KV-Ground-GuiOwl1.5-0228-4B",
+   "avg": 67.05,
+   "text": 78.2,
+   "icon": 49.01
+  },
+  {
+   "name": "HuzzleWorld-3B",
+   "avg": 66.41,
+   "text": 74.0,
+   "icon": 54.14
+  },
+  {
+   "name": "Holo2-30B-A3B",
+   "avg": 66.1,
+   "text": 80.35,
+   "icon": 43.05
+  },
+  {
+   "name": "MAI-UI-8B",
+   "avg": 65.65,
+   "text": 79.94,
+   "icon": 42.55
+  },
+  {
+   "name": "MVP_Qwen3VL-8B",
+   "avg": 65.03,
+   "text": 80.51,
+   "icon": 39.9
+  },
+  {
+   "name": "GTA1-32B",
+   "avg": 63.63,
+   "text": 78.92,
+   "icon": 38.91
+  },
+  {
+   "name": "HuzzleWorld-1B (Zoom In)",
+   "avg": 63.5,
+   "text": 74.62,
+   "icon": 45.53
+  },
+  {
+   "name": "Holo1.5-72B",
+   "avg": 63.25,
+   "text": 76.36,
+   "icon": 42.05
+  },
+  {
+   "name": "KV-Ground-Qwen3VL-4B",
+   "avg": 63.19,
+   "text": 78.3,
+   "icon": 38.74
+  },
+  {
+   "name": "MAI-UI-2B (Zoom In)",
+   "avg": 62.81,
+   "text": 76.46,
+   "icon": 40.73
+  },
+  {
+   "name": "UI-Venus-72B",
+   "avg": 61.86,
+   "text": 77.38,
+   "icon": 36.75
+  },
+  {
+   "name": "HuzzleWorld-2B",
+   "avg": 61.73,
+   "text": 70.83,
+   "icon": 47.02
+  },
+  {
+   "name": "AdaZoom-GUI-4B",
+   "avg": 61.61,
+   "text": 78.3,
+   "icon": 34.6
+  },
+  {
+   "name": "UI-TARS-1.5",
+   "avg": 61.61,
+   "text": 76.25,
+   "icon": 37.91
+  },
+  {
+   "name": "Seed-1.5-VL",
+   "avg": 60.91,
+   "text": 78.2,
+   "icon": 32.95
+  },
+  {
+   "name": "GUI-ARP-7B",
+   "avg": 60.78,
+   "text": 76.46,
+   "icon": 35.43
+  },
+  {
+   "name": "GUI-AIMA-3B",
+   "avg": 59.58,
+   "text": 73.08,
+   "icon": 37.75
+  },
+  {
+   "name": "Holo2-8B",
+   "avg": 58.89,
+   "text": 71.65,
+   "icon": 38.25
+  },
+  {
+   "name": "GTA1-Qwen2.5VL-72B",
+   "avg": 58.44,
+   "text": 74.51,
+   "icon": 32.45
+  },
+  {
+   "name": "Holo1.5-7B",
+   "avg": 57.94,
+   "text": 68.68,
+   "icon": 40.56
+  },
+  {
+   "name": "UI-Venus-1-5-2B",
+   "avg": 57.75,
+   "text": 69.09,
+   "icon": 39.4
+  },
+  {
+   "name": "BAMI-7B",
+   "avg": 57.75,
+   "text": 72.88,
+   "icon": 33.28
+  },
+  {
+   "name": "MAI-UI-2B",
+   "avg": 57.37,
+   "text": 73.49,
+   "icon": 31.29
+  },
+  {
+   "name": "Holo2-4B",
+   "avg": 57.24,
+   "text": 70.01,
+   "icon": 36.59
+  },
+  {
+   "name": "HuzzleWorld-1B",
+   "avg": 55.6,
+   "text": 68.17,
+   "icon": 35.26
+  },
+  {
+   "name": "GTA1-7B",
+   "avg": 55.47,
+   "text": 68.58,
+   "icon": 34.27
+  },
+  {
+   "name": "GTA1-Qwen2.5VL-32B",
+   "avg": 53.57,
+   "text": 69.91,
+   "icon": 27.15
+  },
+  {
+   "name": "Qwen2.5-VL-72B-Instruct",
+   "avg": 53.32,
+   "text": 69.4,
+   "icon": 27.32
+  },
+  {
+   "name": "GUI-Spotlight",
+   "avg": 52.81,
+   "text": 71.44,
+   "icon": 22.68
+  },
+  {
+   "name": "V2P-7B",
+   "avg": 52.53,
+   "text": 69.4,
+   "icon": 25.17
+  },
+  {
+   "name": "TianXi-Action-7B",
+   "avg": 51.87,
+   "text": 67.04,
+   "icon": 27.32
+  },
+  {
+   "name": "Holo1.5-3B",
+   "avg": 51.49,
+   "text": 64.89,
+   "icon": 29.8
+  },
+  {
+   "name": "Kimi-VL-A3B-Thinking-2506",
+   "avg": 50.98,
+   "text": 66.84,
+   "icon": 25.33
+  },
+  {
+   "name": "UI-Venus-7B",
+   "avg": 50.79,
+   "text": 67.14,
+   "icon": 24.34
+  },
+  {
+   "name": "GTA1-Qwen2.5VL-7B",
+   "avg": 50.09,
+   "text": 65.51,
+   "icon": 25.17
+  },
+  {
+   "name": "Qwen2.5-VL-32B-Instruct",
+   "avg": 48.01,
+   "text": 62.64,
+   "icon": 24.34
+  },
+  {
+   "name": "UI-AGILE-7B",
+   "avg": 47.88,
+   "text": 63.77,
+   "icon": 22.19
+  },
+  {
+   "name": "SE-GUI-7B",
+   "avg": 47.25,
+   "text": 63.46,
+   "icon": 21.03
+  },
+  {
+   "name": "UI-AGILE-3B",
+   "avg": 44.97,
+   "text": 61.21,
+   "icon": 18.71
+  },
+  {
+   "name": "GUI-Actor-2.5VL-7B",
+   "avg": 44.59,
+   "text": 59.98,
+   "icon": 19.7
+  },
+  {
+   "name": "GUI-Actor-2.5VL-3B",
+   "avg": 42.19,
+   "text": 56.91,
+   "icon": 18.38
+  },
+  {
+   "name": "GUI-Actor-2VL-7B",
+   "avg": 40.73,
+   "text": 55.78,
+   "icon": 16.39
+  },
+  {
+   "name": "UI-TARS-72B",
+   "avg": 38.14,
+   "text": 50.87,
+   "icon": 17.55
+  },
+  {
+   "name": "GUI-Actor-2VL-2B",
+   "avg": 36.69,
+   "text": 50.67,
+   "icon": 14.07
+  },
+  {
+   "name": "GUI-G1",
+   "avg": 35.93,
+   "text": 48.31,
+   "icon": 15.89
+  },
+  {
+   "name": "SE-GUI-3B",
+   "avg": 35.86,
+   "text": 50.36,
+   "icon": 11.92
+  },
+  {
+   "name": "UI-TARS-7B",
+   "avg": 35.74,
+   "text": 47.8,
+   "icon": 16.23
+  },
+  {
+   "name": "UGround-v1-72B",
+   "avg": 34.54,
+   "text": 49.03,
+   "icon": 11.09
+  },
+  {
+   "name": "Di-GUI-3B",
+   "avg": 31.56,
+   "text": 44.22,
+   "icon": 11.09
+  },
+  {
+   "name": "UGround-V1-7B",
+   "avg": 31.06,
+   "text": 45.24,
+   "icon": 8.11
+  },
+  {
+   "name": "ZonUI-3B",
+   "avg": 28.72,
+   "text": 39.2,
+   "icon": 11.75
+  },
+  {
+   "name": "UI-TARS-2B",
+   "avg": 27.7,
+   "text": 39.61,
+   "icon": 8.44
+  },
+  {
+   "name": "Qwen2.5-VL-7B-Instruct",
+   "avg": 26.76,
+   "text": 38.89,
+   "icon": 7.12
+  },
+  {
+   "name": "UGround-V1-2B",
+   "avg": 26.63,
+   "text": 38.79,
+   "icon": 6.95
+  },
+  {
+   "name": "Aguvis-7B",
+   "avg": 22.9,
+   "text": 33.88,
+   "icon": 5.13
+  },
+  {
+   "name": "OS-Atlas-7B",
+   "avg": 18.91,
+   "text": 28.15,
+   "icon": 3.97
+  },
+  {
+   "name": "GPT5-minimal (resized)",
+   "avg": 18.53,
+   "text": 26.41,
+   "icon": 5.79
+  },
+  {
+   "name": "Claude (Computer Use)",
+   "avg": 17.1,
+   "text": 23.38,
+   "icon": 7.14
+  },
+  {
+   "name": "UGround-7B",
+   "avg": 16.51,
+   "text": 24.97,
+   "icon": 2.81
+  },
+  {
+   "name": "Qwen2.5-VL-3B-Instruct",
+   "avg": 16.07,
+   "text": 23.64,
+   "icon": 3.81
+  },
+  {
+   "name": "AriaUI (MOE, 3.9B active)",
+   "avg": 11.32,
+   "text": 17.09,
+   "icon": 1.99
+  },
+  {
+   "name": "ShowUI (2B)",
+   "avg": 7.72,
+   "text": 10.85,
+   "icon": 2.65
+  },
+  {
+   "name": "CogAgent (18B)",
+   "avg": 7.72,
+   "text": 11.98,
+   "icon": 0.83
+  },
+  {
+   "name": "GPT5-high (resized)",
+   "avg": 6.01,
+   "text": 7.78,
+   "icon": 3.15
+  },
+  {
+   "name": "OS-Atlas-4B",
+   "avg": 3.73,
+   "text": 5.02,
+   "icon": 1.66
+  },
+  {
+   "name": "MiniCPM-V (7B)",
+   "avg": 3.04,
+   "text": 4.5,
+   "icon": 0.66
+  },
+  {
+   "name": "Qwen2-VL-7B",
+   "avg": 1.58,
+   "text": 2.46,
+   "icon": 0.17
+  },
+  {
+   "name": "SeeClick (7B)",
+   "avg": 1.14,
+   "text": 1.84,
+   "icon": 0
+  },
+  {
+   "name": "Qwen2-VL-72B-Instruct",
+   "avg": 1.01,
+   "text": 1.43,
+   "icon": 0.33
+  },
+  {
+   "name": "GPT-4o",
+   "avg": 0.82,
+   "text": 1.33,
+   "icon": 0
+  },
+  {
+   "name": "Qwen-VL-7B",
+   "avg": 0.06,
+   "text": 0.1,
+   "icon": 0
+  }
+ ]
+}

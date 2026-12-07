@@ -1,0 +1,58 @@
+[
+  {
+    "file": "00_regressed_linux_common_linux_37.jpg",
+    "id": "linux_common_linux_37",
+    "filter": "regressed",
+    "instruction": "search filter",
+    "application": "linux_common",
+    "ui_type": "icon",
+    "target_area_pct": 0.0053,
+    "base_hit": true,
+    "ours_hit": false,
+    "zoom_consistency": 0.8538026580557716,
+    "baseline_run": "full_sspro_08b_baseline",
+    "candidate_run": "full_sspro_v2opd27_qk75_zc"
+  },
+  {
+    "file": "01_regressed_android_studio_macos_67.jpg",
+    "id": "android_studio_macos_67",
+    "filter": "regressed",
+    "instruction": "run the project in android studio",
+    "application": "android_studio",
+    "ui_type": "icon",
+    "target_area_pct": 0.006,
+    "base_hit": true,
+    "ours_hit": false,
+    "zoom_consistency": 0.0,
+    "baseline_run": "full_sspro_08b_baseline",
+    "candidate_run": "full_sspro_v2opd27_qk75_zc"
+  },
+  {
+    "file": "02_regressed_blender_windows_39.jpg",
+    "id": "blender_windows_39",
+    "filter": "regressed",
+    "instruction": "Hide the icing layer.",
+    "application": "blender",
+    "ui_type": "icon",
+    "target_area_pct": 0.0065,
+    "base_hit": true,
+    "ours_hit": false,
+    "zoom_consistency": 0.5019887104939187,
+    "baseline_run": "full_sspro_08b_baseline",
+    "candidate_run": "full_sspro_v2opd27_qk75_zc"
+  },
+  {
+    "file": "03_regressed_excel_macos_63.jpg",
+    "id": "excel_macos_63",
+    "filter": "regressed",
+    "instruction": "align text to the center horizontally",
+    "application": "excel",
+    "ui_type": "icon",
+    "target_area_pct": 0.0071,
+    "base_hit": true,
+    "ours_hit": false,
+    "zoom_consistency": 0.9555095376565763,
+    "baseline_run": "full_sspro_08b_baseline",
+    "candidate_run": "full_sspro_v2opd27_qk75_zc"
+  }
+]

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Holo-Optimise — Planches</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js" integrity="sha256-qQtCkJ2AlkJp721fPR5KWn4qTCY6XSp2qecVGQE0MmI=" crossorigin="anonymous"></script>
+<style>
+  :root { --ours: #D94E1F; --ink: #111827; --text: #334155; --grey: #8A8F98; --line: #EEF0F2; --cream: #FDF3E7; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #F3F4F6; color: var(--ink); font-family: 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 1260px; margin: 0 auto; padding: 48px 30px 120px; }
+  .intro { font-size: 15px; line-height: 1.6; color: #4B5563; max-width: 76ch; margin: 0 0 8px; }
+  .plate-head { display: flex; justify-content: space-between; align-items: center; margin: 36px 0 8px; }
+  .plate-head span { font-size: 13px; font-weight: 500; color: #6B7280; }
+  .plate-head button { font: 500 12.5px 'Inter', sans-serif; background: #fff; color: var(--ink); border: 1px solid #D1D5DB; padding: 5px 12px; cursor: pointer; }
+  .fit { width: 100%; overflow: hidden; }
+  .scaler { width: 1200px; transform-origin: 0 0; transform: scale(var(--k, 1)); }
+
+  /* Exported surface. */
+  .plate { width: 1200px; background: #FFFFFF; padding: 56px 64px 40px; position: relative; }
+  .plate h3 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+  .plate .sub { margin: 6px 0 0; font-size: 19px; color: var(--grey); }
+  .plate .notes { margin-top: 26px; font-size: 13.5px; line-height: 1.55; color: var(--grey); }
+  
+  .plate svg { display: block; margin-top: 10px; overflow: visible; }
+  svg text { font-family: 'Inter', sans-serif; }
+
+  /* Table plate, after the Holo3.1 release table. */
+  .tcard { margin-top: 30px; border: 1px solid #E5E7EB; border-radius: 14px; }
+  table.t1 { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 16px; color: var(--text); }
+  .t1 th, .t1 td { padding: 0 10px; text-align: center; border-bottom: 1px solid var(--line); }
+  .t1 th { height: 76px; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.35; }
+  .t1 th small { display: block; font-weight: 400; color: var(--grey); font-size: 13.5px; }
+  .t1 td { height: 70px; }
+  .t1 td.name { text-align: left; padding-left: 28px; color: var(--ink); width: 270px; }
+  .t1 td.name small { display: block; color: var(--grey); font-size: 13px; margin-top: 2px; }
+  .t1 tr.section td { height: 30px; border-bottom: 0; padding-top: 14px; text-align: left; padding-left: 28px; font-size: 11.5px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--grey); }
+  .t1 tr.section.rule td { border-top: 1.5px solid #E2E5E9; }
+  .t1 tr:last-child td { border-bottom: 0; }
+  .t1 .ours { border-left: 2.5px solid var(--ours); border-right: 2.5px solid var(--ours); }
+  .t1 tr:last-child td.ours { border-bottom: 2.5px solid var(--ours); border-radius: 0 0 14px 14px; }
+  .t1 .grp { color: var(--grey); font-weight: 500; font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; height: 40px; border-bottom: 0; vertical-align: bottom; }
+  .t1 th.grp.ours { border-top: 2.5px solid var(--ours); border-radius: 14px 14px 0 0; }
+  .t1 .sep { border-left: 1.5px solid #E2E5E9; }
+  .t1 b { font-weight: 700; color: var(--ink); position: relative; }
+  .t1 b::after { content: ""; position: absolute; left: 50%; bottom: -9px; width: 28px; margin-left: -14px; height: 2px; background: var(--ours); }
+  .t1 .star { color: var(--grey); }
+</style>
+</head>
+<body>
+<main>
+  <div class="plate-head"><span>Columns</span><button data-export="columns">PNG</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="columns"></div></div></div>
+
+  <div class="plate-head"><span>Size</span><button data-export="families">PNG</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="families"></div></div></div>
+
+  <div class="plate-head"><span>Calls per click</span><button data-export="compute">PNG</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="compute"></div></div></div>
+
+  <div class="plate-head"><span>Zoom Consistency</span><button data-export="confidence">PNG</button></div>
+  <div class="fit"><div class="scaler"><div class="plate" id="confidence"></div></div></div>
+</main>
+
+<script>
+"use strict";
+const C = { ours: "#D94E1F", ink: "#111827", text: "#334155", axis: "#475569", grey: "#8A8F98", grid: "#F1F2F4",
+            holo: "#334155", owl: "#5B8273", venus: "#94A3B8", teal: "#0F766E" };
+const f1 = x => x.toFixed(1);
+const pfmt = p => p < 1e-3 ? p.toExponential(1).replace("e-", "e−") : p.toFixed(3);
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const cv = document.createElement("canvas").getContext("2d");
+const tw = (s, px, wt = 400) => { cv.font = `${wt} ${px}px Inter`; return cv.measureText(s).width; };
+const PROV = "Preliminary results.";
+const LOGO = { "Holo3.1": "logos/h.svg", "GUI-Owl-1.5": "logos/owl.png", "UI-Venus-1.5": "logos/ant.png", "UI-Venus-2": "logos/ant.png" };
+/* Company mark in a white disc, after the Holo3.1 figures. */
+const badge = (x, y, r, fam, stroke) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="${stroke}" stroke-width="2"/>
+  <image href="${LOGO[fam]}" x="${x - r * 0.78}" y="${y - r * 0.78}" width="${r * 1.56}" height="${r * 1.56}" preserveAspectRatio="xMidYMid meet"/>`;
+const oursBadge = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="${C.ours}" stroke-width="3"/><circle cx="${x}" cy="${y}" r="${r * 0.38}" fill="${C.ours}"/>`;
+
+const run = (B, s, id) => B.suites[s].runs.find(r => r.run_id === id);
+const base = (B, s) => B.suites[s].runs.find(r => r.role === "baseline" && r.mean_passes === 1);
+const ext = (B, id) => B.external_references.models.find(m => m.id === id);
+
+function plate(id, title, sub, notes) {
+  const el = document.getElementById(id);
+  el.innerHTML = `<h3>${title}</h3>${sub ? `<p class="sub">${sub}</p>` : ""}<div class="body"></div><div class="notes">${PROV} ${notes}</div>`;
+  return el.querySelector(".body");
+}
+function svgIn(host, w, h) { host.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"></svg>`; return host.firstChild; }
+
+/* Greedy label placement: tries candidate offsets, avoids placed boxes and points. */
+function Labeler(bounds) {
+  const boxes = [];
+  const hit = a => boxes.some(q => a.x < q.x + q.w && a.x + a.w > q.x && a.y < q.y + q.h && a.y + a.h > q.y);
+  return {
+    block(x, y, w, h) { boxes.push({ x, y, w, h }); },
+    blockLine(pts) {
+      for (let i = 1; i < pts.length; i++) {
+        const [a, b] = [pts[i - 1], pts[i]], n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 4);
+        for (let k = 0; k <= n; k++) boxes.push({ x: a.x + (b.x - a.x) * k / n - 2, y: a.y + (b.y - a.y) * k / n - 2, w: 4, h: 4 });
+      }
+    },
+    place(cx, cy, lines, cands) {
+      const w = Math.max(...lines.map(l => tw(l.t, l.px, l.wt))), h = lines.reduce((a, l) => a + l.px * 1.3, 0);
+      const forced = !!cands;
+      if (!cands) {
+        cands = [];
+        for (const r of [14, 24, 36]) cands.push([r, -h / 2], [-r - w, -h / 2], [-w / 2, -h - r], [-w / 2, r], [r, -h - r / 2], [-r - w, -h - r / 2], [r, r / 2], [-r - w, r / 2]);
+      }
+      const overlap = a => boxes.reduce((s, q) => s + Math.max(0, Math.min(a.x + a.w, q.x + q.w) - Math.max(a.x, q.x)) * Math.max(0, Math.min(a.y + a.h, q.y + q.h) - Math.max(a.y, q.y)), 0);
+      let best = null;
+      for (const [dx, dy] of cands) {
+        const b = { x: cx + dx, y: cy + dy, w, h };
+        if (b.x < bounds.x0 || b.x + w > bounds.x1) continue;
+        const score = forced ? 0 : overlap({ x: b.x - 8, y: b.y - 4, w: w + 16, h: h + 8 });
+        if (!best || score < best.score) best = { b, score };
+        if (score === 0) break;
+      }
+      const b = best.b;
+      boxes.push({ x: b.x - 8, y: b.y - 4, w: w + 16, h: h + 8 });
+      let y = b.y, out = "";
+      lines.forEach(l => { y += l.px * 1.3; out += `<text x="${b.x}" y="${y - l.px * 0.3}" font-size="${l.px}" font-weight="${l.wt || 400}" fill="${l.fill}">${esc(l.t)}</text>`; });
+      return out;
+    },
+  };
+}
+
+
+/* Column chart: one group per model, one bar per benchmark. */
+function pColumns(B) {
+  const sp = "screenspot_pro_full", og = "osworld_g_full";
+  const models = [
+    { n: "Holo-0.8B", s: "ours", ours: true, sp: run(B, sp, "full_sspro_v2opd27_qk75_zc").accuracy_pct, og: run(B, og, "full_oswg_v2opd27_qk75_zc").accuracy_pct },
+    { n: "Holo3.1", f: "Holo3.1", s: "0.8B", sp: base(B, sp).accuracy_pct, og: base(B, og).accuracy_pct },
+    ...[["guiowl15_2b", "GUI-Owl-1.5", "2B"], ["uivenus15_2b", "UI-Venus-1.5", "2B"], ["holo31_4b", "Holo3.1", "4B"], ["guiowl15_4b", "GUI-Owl-1.5", "4B"]]
+      .map(([id, n, sz]) => { const m = ext(B, id); return { n, f: m.family, s: sz, sp: m.scores.screenspot_pro, og: m.scores.osworld_g }; }),
+  ];
+  const host = plate("columns", "GUI grounding accuracy", "",
+    `Holo-0.8B and Holo3.1-0.8B measured by us in the same harness (H Company reports ${f1(ext(B, "holo31_08b").scores.screenspot_pro)} and ${f1(ext(B, "holo31_08b").scores.osworld_g)} for Holo3.1-0.8B). Other models: scores reported by their authors. OSWorld-G: our 470 bbox items.`);
+  const W = 1072, H = 538, T = 60, Bt = 410, L = 0;
+  const svg = svgIn(host, W, H);
+  const slot = W / models.length, bw = 54, gap = 8;
+  const Y = v => Bt - v / 80 * (Bt - T);
+  let g = "";
+  // Legend
+  g += `<rect x="0" y="4" width="14" height="14" rx="2" fill="${C.text}"/><text x="22" y="16" font-size="15" fill="${C.text}">ScreenSpot-Pro</text>
+        <rect x="160" y="4" width="14" height="14" rx="2" fill="#B8C0CC"/><text x="182" y="16" font-size="15" fill="${C.text}">OSWorld-G</text>`;
+  g += `<line x1="0" x2="${W}" y1="${Bt}" y2="${Bt}" stroke="#D1D5DB" stroke-width="1.5"/>`;
+  models.forEach((m, i) => {
+    const cx = L + slot * i + slot / 2, x1 = cx - bw - gap / 2, x2 = cx + gap / 2;
+    const c1 = m.ours ? C.ours : C.text, c2 = m.ours ? "#EFA182" : "#B8C0CC";
+    const bar = (x, v, c, strong) => `<path d="M${x},${Bt} V${Y(v) + 4} Q${x},${Y(v)} ${x + 4},${Y(v)} H${x + bw - 4} Q${x + bw},${Y(v)} ${x + bw},${Y(v) + 4} V${Bt} Z" fill="${c}"/>
+      <text x="${x + bw / 2}" y="${Y(v) - 10}" font-size="16" font-weight="${strong ? 700 : 500}" fill="${strong ? C.ink : C.text}" text-anchor="middle">${f1(v)}</text>`;
+    g += bar(x1, m.sp, c1, m.ours) + bar(x2, m.og, c2, m.ours);
+    g += (m.ours ? oursBadge(cx, Bt + 40, 22) : badge(cx, Bt + 40, 26, m.f, "#E5E7EB")) +
+         `<text x="${cx}" y="${Bt + 94}" font-size="16" font-weight="${m.ours ? 700 : 600}" fill="${m.ours ? C.ours : C.ink}" text-anchor="middle">${m.n}</text>
+          <text x="${cx}" y="${Bt + 116}" font-size="15" fill="${C.grey}" text-anchor="middle">${m.s}</text>`;
+  });
+  svg.innerHTML = g;
+}
+
+/* 02. Families joined by lines, after the Holo3.1 score-vs-cost figure. */
+function pFamilies(B) {
+  const W = 1072, H = 600, L = 70, R = W - 20, T = 30, Bt = H - 60;
+  const lx = p => Math.log2(p);
+  const X = p => L + (lx(p) - lx(0.5)) / (lx(48) - lx(0.5)) * (R - L);
+  const Y = v => Bt - (v - 47) / (77 - 47) * (Bt - T);
+  const b = base(B, "screenspot_pro_full"), o = run(B, "screenspot_pro_full", "full_sspro_v2opd27_qk75_zc");
+  const fams = [{ f: "Holo3.1", c: C.holo }, { f: "GUI-Owl-1.5", c: C.owl }, { f: "UI-Venus-1.5", c: C.venus }, { f: "UI-Venus-2", c: C.venus }];
+  const host = plate("families", "ScreenSpot-Pro accuracy vs. model size", "",
+    `Other models: scores reported by their authors. Hollow point: Holo3.1-0.8B measured in our harness, the reference for Holo-0.8B.`);
+  const svg = svgIn(host, W, H);
+  let g = "";
+  for (let v = 50; v <= 75; v += 5) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}" stroke-width="1.5"/><text x="${L - 14}" y="${Y(v) + 6}" font-size="17" fill="${C.axis}" text-anchor="end">${v}%</text>`;
+  [0.5, 1, 2, 4, 8, 16, 32].forEach(p => g += `<text x="${X(p)}" y="${Bt + 34}" font-size="17" fill="${C.axis}" text-anchor="middle">${p}B</text>`);
+  g += `<text x="${(L + R) / 2}" y="${H - 2}" font-size="17" fill="${C.axis}" text-anchor="middle">Total parameters</text>
+        <text transform="translate(${L - 62},${(T + Bt) / 2}) rotate(-90)" font-size="17" fill="${C.axis}" text-anchor="middle">ScreenSpot-Pro accuracy (%)</text>`;
+  const lab = Labeler({ x0: L + 4, x1: W + 20 });
+  const pts = [];
+  fams.forEach(F => {
+    const ms = B.external_references.models.filter(m => m.family === F.f && m.scores.screenspot_pro != null).sort((a, c) => a.params_b - c.params_b);
+    const P = ms.map(m => ({ x: X(m.params_b), y: Y(m.scores.screenspot_pro), m, c: F.c }));
+    if (P.length > 1) lab.blockLine(P);
+    if (P.length > 1) g += `<polyline points="${P.map(p => `${p.x},${p.y}`).join(" ")}" fill="none" stroke="${F.c}" stroke-width="2.5" stroke-opacity="0.45"/>`;
+    pts.push(...P);
+  });
+  const ob = { x: X(0.8), y: Y(o.accuracy_pct) }, bb = { x: X(0.8), y: Y(b.accuracy_pct) };
+  pts.forEach(p => lab.block(p.x - 18, p.y - 18, 36, 36));
+  lab.block(ob.x - 14, ob.y - 14, 28, 28); lab.block(bb.x - 10, bb.y - 10, 20, 20); lab.block(ob.x - 3, ob.y, 6, bb.y - ob.y);
+  lab.block(R - 420, T - 10, 420, 26);
+  g += `<line x1="${bb.x}" x2="${ob.x}" y1="${bb.y - 9}" y2="${ob.y + 13}" stroke="${C.grey}" stroke-width="2" stroke-dasharray="6 5"/>`;
+  pts.forEach(p => g += badge(p.x, p.y, 17, p.m.family, p.c));
+  g += `<circle cx="${bb.x}" cy="${bb.y}" r="8" fill="#fff" stroke="${C.grey}" stroke-width="2.5"/>
+        <circle cx="${ob.x}" cy="${ob.y}" r="13" fill="#fff" stroke="${C.ours}" stroke-width="3"/><circle cx="${ob.x}" cy="${ob.y}" r="5.5" fill="${C.ours}"/>`;
+  let t = "";
+  t += lab.place(ob.x, ob.y, [{ t: `Holo-0.8B  ${f1(o.accuracy_pct)}`, px: 18, wt: 700, fill: C.ours }], [[22, -12]]);
+  t += lab.place(bb.x, bb.y, [{ t: `Holo3.1-0.8B, our harness  ${f1(b.accuracy_pct)}`, px: 15, fill: C.grey }], [[18, -10]]);
+  const groups = [];
+  pts.slice().sort((a, c) => a.y - c.y).forEach(p => {
+    const q = groups.find(q => Math.hypot(q.x - p.x, q.y - p.y) < 16);
+    q ? q.ms.push(p.m) : groups.push({ x: p.x, y: p.y, ms: [p.m] });
+  });
+  groups.forEach(q => t += lab.place(q.x, q.y, q.ms.map(m => ({ t: `${m.label}  ${f1(m.scores.screenspot_pro)}`, px: 15, wt: 500, fill: C.text }))));
+  let lx0 = R;
+  [["UI-Venus", C.venus], ["GUI-Owl-1.5", C.owl], ["Holo3.1", C.holo]].forEach(([n, c]) => {
+    lx0 -= tw(n, 15) + 52;
+    t += `<line x1="${lx0}" x2="${lx0 + 22}" y1="${T}" y2="${T}" stroke="${c}" stroke-width="2.5" stroke-opacity="0.6"/><text x="${lx0 + 30}" y="${T + 5}" font-size="15" fill="${C.text}">${n}</text>`;
+  });
+  svg.innerHTML = g + t;
+}
+
+/* 03. Accuracy vs. calls per click, after the Holo3.1 quality-vs-throughput figure. */
+function pCompute(B) {
+  const W = 1072, H = 560, L = 70, R = W - 40, T = 40, Bt = H - 60;
+  const s = "screenspot_pro_full", b = base(B, s);
+  const P = [
+    { r: run(B, s, "full_sspro_v2opd27_qk75_reground"), n: "Re-grounding", dy: -48, dx: -110 },
+    { r: run(B, s, "full_sspro_v2opd27_qk75_zc"), n: "Zoom Consistency", dy: -48 },
+    { r: run(B, s, "full_sspro_router_2spec_v2_base"), n: "Router, 2 × 0.8B", dy: -48 },
+  ];
+  const X = c => L + (c - 0.5) / (5.5 - 0.5) * (R - L);
+  const Y = v => Bt - (v - 48) / (66 - 48) * (Bt - T);
+  const host = plate("compute", "Accuracy vs. model calls per click",
+    "ScreenSpot-Pro",
+    "The router combines two 0.8B models.");
+  const svg = svgIn(host, W, H);
+  let g = "";
+  for (let v = 50; v <= 65; v += 5) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}" stroke-width="1.5"/><text x="${L - 14}" y="${Y(v) + 6}" font-size="17" fill="${C.axis}" text-anchor="end">${v}%</text>`;
+  [1, 2, 3, 4, 5].forEach(c => g += `<text x="${X(c)}" y="${Bt + 34}" font-size="17" fill="${C.axis}" text-anchor="middle">${c}</text>`);
+  g += `<text x="${(L + R) / 2}" y="${H - 2}" font-size="17" fill="${C.axis}" text-anchor="middle">Model calls per click</text>
+        <text transform="translate(${L - 62},${(T + Bt) / 2}) rotate(-90)" font-size="17" fill="${C.axis}" text-anchor="middle">Accuracy (%)</text>`;
+  const pts = P.map(p => ({ ...p, x: X(p.r.mean_passes), y: Y(p.r.accuracy_pct) }));
+  const bx = X(1), by = Y(b.accuracy_pct);
+  g += `<line x1="${bx}" x2="${pts[0].x}" y1="${by}" y2="${pts[0].y}" stroke="${C.grey}" stroke-width="2" stroke-dasharray="6 5"/>
+        <polyline points="${pts.map(p => `${p.x},${p.y}`).join(" ")}" fill="none" stroke="${C.ours}" stroke-width="3.5"/>
+        <circle cx="${bx}" cy="${by}" r="9" fill="${C.grey}"/>`;
+  pts.forEach(p => g += `<circle cx="${p.x}" cy="${p.y}" r="10" fill="${C.ours}"/>`);
+  const lab = (x, y, n, v, col, dy) =>
+    `<text x="${x}" y="${y + dy}" font-size="18" font-weight="700" fill="${col}" text-anchor="middle">${n}</text>
+     <text x="${x}" y="${y + dy + 24}" font-size="16" fill="${C.grey}" text-anchor="middle">${v}</text>`;
+  g += lab(bx, by, "Holo3.1-0.8B base", `${f1(b.accuracy_pct)}%, 1 call`, C.text, 38);
+  pts.forEach(p => g += lab(p.x + (p.dx || 0), p.y, p.n, `${f1(p.r.accuracy_pct)}%, ${p.r.mean_passes} calls`, C.ink, p.dy));
+  svg.innerHTML = g;
+}
+
+/* 05. Zoom Consistency as a confidence signal. */
+function pConfidence(B) {
+  const W = 1072, H = 470, L = 70, R = W, T = 40, Bt = H - 74, gap = 8;
+  const z = B.zoom_consistency;
+  const host = plate("confidence", "Accuracy by Zoom Consistency score",
+    "Holo-0.8B on ScreenSpot-Pro",
+    "zc: how much the model's click moves between zoom levels (1 = it does not move).");
+  const svg = svgIn(host, W, H);
+  const Y = v => Bt - v / 100 * (Bt - T);
+  let g = "";
+  for (let v = 0; v <= 100; v += 25) g += `<line x1="${L}" x2="${R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}" stroke-width="1.5"/><text x="${L - 14}" y="${Y(v) + 6}" font-size="17" fill="${C.axis}" text-anchor="end">${v}%</text>`;
+  const n = z.bins.length, bw = (R - L - gap * (n - 1)) / n;
+  z.bins.forEach((bin, i) => {
+    const x = L + i * (bw + gap), top = i === n - 1, mid = i === n - 2;
+    g += `<rect x="${x}" y="${Y(bin.accuracy_pct)}" width="${bw}" height="${Bt - Y(bin.accuracy_pct)}" fill="${top ? C.ours : mid ? "#EFA182" : "#D9DDE3"}"/>
+          <text x="${x + bw / 2}" y="${Y(bin.accuracy_pct) - 12}" font-size="${top ? 22 : 18}" font-weight="700" fill="${top ? C.ours : C.text}" text-anchor="middle">${f1(bin.accuracy_pct)}%</text>
+          <text x="${x + bw / 2}" y="${Bt + 30}" font-size="17" fill="${C.ink}" text-anchor="middle">zc ${bin.label.replace(">=", "≥").replace(" - ", "–")}</text>
+          <text x="${x + bw / 2}" y="${Bt + 54}" font-size="15" fill="${C.grey}" text-anchor="middle">${f1(bin.share_pct)}% of items</text>`;
+  });
+  svg.innerHTML = g;
+}
+
+Promise.all([fetch("./data/benchmarks_bundle.json").then(r => r.json()), document.fonts.ready]).then(([B]) => {
+  pColumns(B); pFamilies(B); pCompute(B); pConfidence(B);
+  const fit = () => document.querySelectorAll(".fit").forEach(f => {
+    const k = f.clientWidth / 1200, inner = f.firstElementChild;
+    inner.style.setProperty("--k", k);
+    f.style.height = inner.firstElementChild.offsetHeight * k + "px";
+  });
+  fit(); addEventListener("resize", fit);
+  document.querySelectorAll("[data-export]").forEach(btn => btn.addEventListener("click", async () => {
+    const id = btn.dataset.export;
+    const url = await htmlToImage.toPng(document.getElementById(id), { pixelRatio: 2, cacheBust: true, backgroundColor: "#FFFFFF" });
+    const a = document.createElement("a"); a.href = url; a.download = `holo-optimise_${id}@2x.png`; a.click();
+  }));
+  window.__DA_READY = true;
+});
+</script>
+</body>
+</html>

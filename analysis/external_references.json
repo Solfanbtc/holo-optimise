@@ -1,0 +1,175 @@
+{
+  "_doc": "Officially reported third-party scores. Every value is copied from the cited source (no estimates, no values read off a chart). Units: accuracy in %. These are author-reported under each author's own harness and are NOT re-evaluated by us.",
+  "accessed": "2026-12-02",
+  "sources": {
+    "hcompany_holo31_blog_fig2": {
+      "title": "Holo3.1: Fast & Local Computer Use Agents (H Company blog), Figure 2 (per-size results table)",
+      "url": "https://www.hcompany.ai/holo3.1",
+      "asset": "https://hcompany.ai/blog/holo3.1/fig-2.jpg",
+      "short": "H Company, Holo3.1 blog, Figure 2"
+    },
+    "gui_owl_15_report": {
+      "title": "Mobile-Agent-v3.5: Multi-platform Fundamental GUI Agents (arXiv:2602.16855), Table 4 (ScreenSpot-Pro), Table 5 (OSWorld-G), Table 7 (ScreenSpot-V2)",
+      "url": "https://arxiv.org/abs/2602.16855",
+      "asset": "https://arxiv.org/html/2602.16855",
+      "short": "GUI-Owl-1.5 report, arXiv:2602.16855, Tables 4, 5, 7"
+    },
+    "ui_venus_2_card": {
+      "title": "inclusionAI/UI-Venus-2-9B model card, GUI Grounding table",
+      "url": "https://huggingface.co/inclusionAI/UI-Venus-2-9B",
+      "short": "UI-Venus-2-9B model card"
+    },
+    "ui_venus_15_card": {
+      "title": "inclusionAI/UI-Venus-1.5-2B model card, Table 1 (Grounding Benchmarks)",
+      "url": "https://huggingface.co/inclusionAI/UI-Venus-1.5-2B",
+      "asset": "https://cdn-uploads.huggingface.co/production/uploads/64cb238576200ec80fe988f8/gYxOIbuvXctZtnwzFtlG5.png",
+      "short": "UI-Venus-1.5-2B model card, Table 1"
+    }
+  },
+  "models": [
+    {
+      "id": "holo31_08b",
+      "family": "Holo3.1",
+      "label": "Holo3.1-0.8B",
+      "hf": "Hcompany/Holo-3.1-0.8B",
+      "params_b": 0.8,
+      "source": "hcompany_holo31_blog_fig2",
+      "scores": {
+        "screenspot_pro": 54.3,
+        "osworld_g": 57.5
+      }
+    },
+    {
+      "id": "holo31_4b",
+      "family": "Holo3.1",
+      "label": "Holo3.1-4B",
+      "hf": "Hcompany/Holo-3.1-4B",
+      "params_b": 4.0,
+      "source": "hcompany_holo31_blog_fig2",
+      "scores": {
+        "screenspot_pro": 66.5,
+        "osworld_g": 73.1
+      }
+    },
+    {
+      "id": "holo31_9b",
+      "family": "Holo3.1",
+      "label": "Holo3.1-9B",
+      "hf": "Hcompany/Holo-3.1-9B",
+      "params_b": 9.0,
+      "source": "hcompany_holo31_blog_fig2",
+      "scores": {
+        "screenspot_pro": 69.1,
+        "osworld_g": 75.7
+      }
+    },
+    {
+      "id": "holo31_35b",
+      "family": "Holo3.1",
+      "label": "Holo3.1-35B-A3B",
+      "hf": "Hcompany/Holo-3.1-35B-A3B",
+      "params_b": 35.0,
+      "source": "hcompany_holo31_blog_fig2",
+      "scores": {
+        "screenspot_pro": 71.5,
+        "osworld_g": 78.8
+      }
+    },
+    {
+      "id": "guiowl15_2b",
+      "family": "GUI-Owl-1.5",
+      "label": "GUI-Owl-1.5-2B",
+      "hf": "mPLUG/GUI-Owl-1.5-2B-Instruct",
+      "params_b": 2.0,
+      "source": "gui_owl_15_report",
+      "scores": {
+        "screenspot_pro": 57.8,
+        "osworld_g": 52.8,
+        "screenspot_v2": 89.7
+      }
+    },
+    {
+      "id": "guiowl15_4b",
+      "family": "GUI-Owl-1.5",
+      "label": "GUI-Owl-1.5-4B",
+      "hf": "mPLUG/GUI-Owl-1.5-4B-Instruct",
+      "params_b": 4.0,
+      "source": "gui_owl_15_report",
+      "scores": {
+        "screenspot_pro": 66.8,
+        "osworld_g": 63.7,
+        "screenspot_v2": 93.2
+      }
+    },
+    {
+      "id": "guiowl15_8b",
+      "family": "GUI-Owl-1.5",
+      "label": "GUI-Owl-1.5-8B",
+      "hf": "mPLUG/GUI-Owl-1.5-8B-Instruct",
+      "params_b": 8.0,
+      "source": "gui_owl_15_report",
+      "scores": {
+        "screenspot_pro": 71.1,
+        "osworld_g": 65.8,
+        "screenspot_v2": 93.7
+      }
+    },
+    {
+      "id": "guiowl15_32b",
+      "family": "GUI-Owl-1.5",
+      "label": "GUI-Owl-1.5-32B",
+      "hf": "mPLUG/GUI-Owl-1.5-32B-Instruct",
+      "params_b": 32.0,
+      "source": "gui_owl_15_report",
+      "scores": {
+        "screenspot_pro": 72.9,
+        "osworld_g": 66.8,
+        "screenspot_v2": 95.3
+      }
+    },
+    {
+      "id": "uivenus2_9b",
+      "family": "UI-Venus-2",
+      "label": "UI-Venus-2-9B",
+      "hf": "inclusionAI/UI-Venus-2-9B",
+      "params_b": 9.0,
+      "source": "ui_venus_2_card",
+      "scores": {
+        "screenspot_pro": 73.0,
+        "osworld_g_refine": 78.5
+      },
+      "note": "The UI-Venus-2 card reports OSWorld-G-R (refined), not OSWorld-G."
+    },
+    {
+      "id": "uivenus15_2b",
+      "family": "UI-Venus-1.5",
+      "label": "UI-Venus-1.5-2B",
+      "hf": "inclusionAI/UI-Venus-1.5-2B",
+      "params_b": 2.0,
+      "source": "ui_venus_15_card",
+      "scores": {
+        "screenspot_pro": 57.7,
+        "osworld_g": 59.4,
+        "screenspot_v2": 92.8
+      }
+    },
+    {
+      "id": "uivenus15_8b",
+      "family": "UI-Venus-1.5",
+      "label": "UI-Venus-1.5-8B",
+      "hf": "inclusionAI/UI-Venus-1.5-8B",
+      "params_b": 8.0,
+      "source": "ui_venus_15_card",
+      "scores": {
+        "screenspot_pro": 68.4,
+        "osworld_g": 69.7,
+        "screenspot_v2": 95.9
+      }
+    }
+  ],
+  "comparability": {
+    "screenspot_pro": "Same 1,581 items as our full split. Harness differs (prompt, resolution, parser): Holo3.1-0.8B is reported at 54.3 by H Company and measures 50.79 in our harness.",
+    "osworld_g": "Not the same item set: our n = 470 keeps only bbox-type items of MMInstruction/OSWorld-G (polygon and refusal items excluded, see harness/data.py::prepare_osworld_g).",
+    "screenspot_v2": "Not comparable: our ScreenSpot-v2 Confirm is a 379-item dev subset, the official benchmark has 1,272 items."
+  }
+}

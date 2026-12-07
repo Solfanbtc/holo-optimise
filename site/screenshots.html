@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Holo-Optimise — Benchmark Screenshot Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" rel="stylesheet" crossorigin="anonymous" />
+  <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js"
+          integrity="sha256-qQtCkJ2AlkJp721fPR5KWn4qTCY6XSp2qecVGQE0MmI=" crossorigin="anonymous"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+    body { margin: 0; background: #ECEEF2; color: #111827; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    code { font-family: 'IBM Plex Mono', monospace; font-size: 0.92em; }
+
+    /* ---------- Studio chrome (never inside an exported frame) ---------- */
+    .studio-nav { position: sticky; top: 0; z-index: 40; background: #111827; color: #F9FAFB; padding: 10px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13px; flex-wrap: wrap; }
+    .studio-nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
+    .studio-nav-links a { color: #D1D5DB; text-decoration: none; padding: 5px 9px; border-radius: 4px; font-size: 12.5px; font-weight: 500; }
+    .studio-nav-links a:hover { background: #1F2937; color: #FFFFFF; }
+    .studio-wrap { max-width: 1180px; margin: 0 auto; padding: 36px 24px 96px; display: flex; flex-direction: column; gap: 60px; }
+    .studio-wrap > section { scroll-margin-top: 68px; }
+    .plate-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+    .plate-tag { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #4B5563; font-weight: 500; }
+    .plate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill-group { display: inline-flex; background: #E5E7EB; padding: 2px; border-radius: 6px; gap: 2px; flex-wrap: wrap; }
+    .pill-btn { appearance: none; border: none; background: transparent; color: #4B5563; font-family: 'Inter', sans-serif;
+      font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 4px; cursor: pointer; }
+    .pill-btn.active { background: #FFFFFF; color: #111827; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .export-btn { appearance: none; border: 1px solid #111827; background: #111827; color: #F9FAFB; font-family: 'Inter', sans-serif;
+      font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+    .export-btn:hover { background: #1F2937; }
+    .export-btn[disabled] { opacity: 0.55; cursor: progress; }
+
+    /* Tabular figures only where numbers line up; Inter's tnum widens hyphens in model names. */
+    .anth-table th, .anth-table td:first-child, .hco-table th, .hco-table td:first-child, .lb-table td.l, .lb-table th { font-variant-numeric: normal; }
+
+    /* ---------- Shared frame bits ---------- */
+    .svg-fluid { width: 100%; height: auto; display: block; }
+    .src-foot { margin-top: 14px; font-size: 11px; line-height: 1.55; color: #6B7280; }
+    .src-foot strong { color: #374151; font-weight: 600; }
+
+    /* ---------- Plates 1-2: Artificial Analysis ---------- */
+    .aa-frame { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 14px; padding: 32px 36px 24px; }
+    .aa-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
+    .aa-title { font-size: 24px; font-weight: 600; color: #111827; letter-spacing: -0.02em; margin: 0 0 4px; }
+    .aa-sub { font-size: 13.5px; color: #6B7280; margin: 0; }
+    .aa-watermark { font-family: 'Newsreader', Georgia, serif; font-size: 16px; color: #374151; white-space: nowrap; padding-top: 4px; }
+    .aa-legend-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 12px; font-size: 12.5px; color: #374151; }
+    .aa-leg-item { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+    .aa-leg-swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+    .aa-leg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .aa-leg-ring { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 1.6px solid #94A3B8; background: #FFFFFF; }
+
+    /* ---------- Plate 3: Anthropic ---------- */
+    .anth-frame { background: #FAF9F5; border: 1px solid #E6E2D8; border-radius: 0; padding: 44px 52px 44px; color: #191919; }
+    .anth-title { font-family: 'Newsreader', Georgia, serif; font-size: 34px; font-weight: 400; letter-spacing: -0.015em; margin: 0 0 10px; color: #141413; }
+    .anth-lead { font-family: 'Newsreader', Georgia, serif; font-size: 17px; line-height: 1.55; color: #3D3D3A; max-width: 76ch; margin: 0 0 28px; }
+    .anth-table { width: 100%; border-collapse: collapse; border: 1px solid #262624; background: #FAF9F5; font-size: 14px;
+      font-variant-numeric: tabular-nums; margin-bottom: 34px; }
+    .anth-table th, .anth-table td { border: 1px solid #262624; padding: 12px 12px; text-align: left; vertical-align: top; }
+    .anth-table thead th { font-weight: 600; font-size: 13px; color: #141413; line-height: 1.3; }
+    .anth-table thead th .anth-th-name { white-space: nowrap; }
+    .anth-table thead th .anth-th-sub { display: block; font-weight: 400; font-size: 11.5px; color: #6B6A65; margin-top: 2px; }
+    .anth-table .anth-win-col { border-left: 2px solid #5B8273; border-right: 2px solid #5B8273; }
+    .anth-table thead th.anth-win-col { border-top: 2px solid #5B8273; }
+    .anth-table tbody tr:last-child td.anth-win-col { border-bottom: 2px solid #5B8273; }
+    .anth-table td.anth-win-cell { background: #C6D5CC; }
+    .anth-cat { font-weight: 600; color: #141413; display: block; }
+    .anth-bench { font-size: 12px; color: #6B6A65; display: block; margin-top: 2px; }
+    .anth-score { font-weight: 400; font-size: 14.5px; color: #141413; display: block; }
+    .anth-win-cell .anth-score { font-weight: 700; }
+    .anth-note { font-size: 11.5px; color: #5C5B57; display: block; margin-top: 2px; }
+    .anth-na { color: #9C9A92; }
+    .anth-chart-box { border: 1px solid #262624; background: #FAF9F5; padding: 22px 26px 16px; }
+    .anth-chart-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; gap: 12px; }
+    .anth-chart-title { font-size: 15px; font-weight: 600; color: #141413; }
+    .anth-chart-right { font-size: 13px; color: #6B6A65; }
+    .anth-caption { margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: #5C5B57; max-width: 82ch; }
+    .anth-frame .src-foot { color: #6B6A65; }
+
+    /* ---------- Plate 4: Qwen multiples ---------- */
+    .qwen-frame { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 12px; padding: 36px 40px 28px; }
+    .qwen-title { font-size: 20px; font-weight: 600; color: #111827; margin: 0 0 6px; text-align: center; }
+    .qwen-sub { font-size: 13.5px; color: #6B7280; margin: 0 0 28px; text-align: center; }
+    .qwen-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 30px 22px; }
+    .qwen-cell-title { font-size: 13px; font-weight: 700; color: #111827; margin: 0 0 2px; text-align: center; }
+    .qwen-cell-sub { font-size: 11px; color: #9CA3AF; margin: 0 0 8px; text-align: center; }
+    .qwen-legend { margin-top: 24px; padding-top: 16px; border-top: 1px solid #F3F4F6; display: flex; justify-content: center;
+      flex-wrap: wrap; gap: 10px 22px; font-size: 12px; color: #374151; }
+    .qwen-leg-item { display: inline-flex; align-items: center; gap: 7px; }
+    .qwen-leg-bar { width: 18px; height: 8px; border-radius: 1px; display: inline-block; }
+
+    /* ---------- Plate 5: H Company Table 1 ---------- */
+    .hco-frame { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 12px; padding: 36px 40px 28px; }
+    .hco-title { font-size: 19px; font-weight: 700; color: #111827; text-align: center; margin: 0 0 22px; }
+    .hco-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    .hco-table th, .hco-table td { padding: 13px 8px; text-align: center; border-bottom: 1px solid #E5E7EB; }
+    .hco-table th:first-child, .hco-table td:first-child { text-align: left; width: 20%; padding-left: 16px; }
+    .hco-table thead tr.hco-groups th { border-bottom: none; padding: 0 8px 6px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: #9CA3AF; }
+    .hco-table thead tr.hco-groups th.hco-g { border-bottom: 1px solid #D1D5DB; }
+    .hco-table thead tr.hco-cols th { font-size: 12.5px; font-weight: 600; color: #374151; padding-top: 14px; padding-bottom: 14px; line-height: 1.35; }
+    .hco-group { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #9CA3AF; display: block; margin-bottom: 3px; }
+    .hco-summary td { background: #FDF3E7; font-weight: 600; }
+    .hco-feat { border-left: 2px solid #D94E1F !important; border-right: 2px solid #D94E1F !important; }
+    .hco-table thead tr.hco-cols th.hco-feat { border-top: 2px solid #D94E1F; border-top-left-radius: 10px; border-top-right-radius: 10px; color: #111827; font-weight: 700; }
+    .hco-table tbody tr:last-child td.hco-feat { border-bottom: 2px solid #D94E1F; border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }
+    .hco-table tbody tr:last-child td { border-bottom: none; }
+    .hco-table tbody td { white-space: nowrap; }
+    .hco-table tbody td:first-child { white-space: normal; }
+    .hco-th-name { white-space: nowrap; display: block; }
+    .hco-th-sub { display: block; font-weight: 400; color: #6B7280; font-size: 11.5px; margin-top: 2px; white-space: nowrap; }
+    .hco-win { font-weight: 700; color: #111827; display: inline-block; border-bottom: 2px solid #D94E1F; padding-bottom: 2px; }
+    .hco-muted { color: #6B7280; }
+    .hco-dash { color: #9CA3AF; }
+
+    /* ---------- Plate 6: grounding leaderboard ---------- */
+    .lb-frame { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 10px; padding: 30px 32px 24px; }
+    .lb-title { font-size: 20px; font-weight: 700; margin: 0 0 4px; color: #111827; }
+    .lb-sub { font-size: 13px; color: #6B7280; margin: 0 0 18px; }
+    .lb-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .lb-table th { text-align: right; font-size: 11.5px; font-weight: 600; color: #4B5563; padding: 9px 8px; border-bottom: 1.5px solid #111827; white-space: nowrap; }
+    .lb-table td { text-align: right; padding: 9px 8px; border-bottom: 1px solid #F1F5F9; white-space: nowrap; }
+    .lb-table th.l, .lb-table td.l { text-align: left; }
+    .lb-rank { color: #9CA3AF; width: 28px; }
+    .lb-model { font-weight: 600; color: #111827; }
+    .lb-tag { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; padding: 1px 6px; border-radius: 3px; margin-left: 6px; vertical-align: 1px; }
+    .lb-tag.ours { background: #FBE7DE; color: #9A3412; }
+    .lb-tag.rep { background: #F1F5F9; color: #475569; }
+    .lb-avg { font-weight: 700; color: #111827; }
+    .lb-toggle { cursor: pointer; color: #6B7280; font-size: 10px; width: 18px; display: inline-block; user-select: none; }
+    .lb-row.ours td { background: #FFFBF8; }
+    .lb-detail td { background: #F9FAFB !important; text-align: left; font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #374151;
+      padding: 10px 12px 12px 46px; line-height: 1.7; white-space: normal; }
+    .lb-detail .k { color: #6B7280; }
+    .lb-best { border-bottom: 2px solid #0F766E; padding-bottom: 1px; }
+
+    @media (max-width: 900px) {
+      .qwen-grid { grid-template-columns: repeat(2, 1fr); }
+      .anth-frame, .aa-frame, .qwen-frame, .hco-frame, .lb-frame { padding: 24px 18px; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="studio-nav">
+    <div><strong>Holo-Optimise · Screenshot Studio</strong> <span style="color:#9CA3AF;margin-left:8px;">Chiffres lus dans data/benchmarks_bundle.json</span></div>
+    <div class="studio-nav-links">
+      <a href="#plate-aa-pareto">01 · Pareto</a>
+      <a href="#plate-aa-bars">02 · Barres</a>
+      <a href="#plate-anthropic">03 · Tableau parchemin</a>
+      <a href="#plate-qwen">04 · Grille</a>
+      <a href="#plate-hco">05 · Table 1</a>
+      <a href="#plate-lb">06 · Leaderboard</a>
+    </div>
+  </nav>
+
+  <main class="studio-wrap">
+
+    <!-- PLATE 01 — Artificial Analysis scatter / Pareto -->
+    <section id="plate-aa-pareto" data-plate="01-pareto">
+      <div class="plate-meta">
+        <span class="plate-tag">PLANCHE 01 · ARTIFICIAL ANALYSIS — PARETO</span>
+        <div class="plate-actions">
+          <div class="pill-group" data-group="pareto">
+            <button class="pill-btn active" data-view="size:screenspot_pro">Taille · SS-Pro</button>
+            <button class="pill-btn" data-view="size:osworld_g">Taille · OSWorld-G</button>
+            <button class="pill-btn" data-view="lat:osworld_g_full:A100">Latence · OSWorld-G · A100</button>
+            <button class="pill-btn" data-view="lat:osworld_g_full:L4">Latence · OSWorld-G · L4</button>
+            <button class="pill-btn" data-view="lat:screenspot_pro_full:L4">Latence · SS-Pro · L4</button>
+          </div>
+          <button class="export-btn" data-export>Exporter PNG 2× Retina</button>
+        </div>
+      </div>
+      <div class="aa-frame plate-frame">
+        <div class="aa-header">
+          <div>
+            <h2 class="aa-title" id="p1-title"></h2>
+            <p class="aa-sub" id="p1-sub"></p>
+          </div>
+          <div class="aa-watermark">Holo-Optimise</div>
+        </div>
+        <div class="aa-legend-row" id="p1-legend"></div>
+        <svg id="p1-svg" class="svg-fluid" viewBox="0 0 1040 470"></svg>
+        <div class="src-foot" id="p1-foot"></div>
+      </div>
+    </section>
+
+    <!-- PLATE 02 — Artificial Analysis bar leaderboard -->
+    <section id="plate-aa-bars" data-plate="02-bars">
+      <div class="plate-meta">
+        <span class="plate-tag">PLANCHE 02 · ARTIFICIAL ANALYSIS — BARRES</span>
+        <div class="plate-actions">
+          <div class="pill-group" data-group="bars">
+            <button class="pill-btn active" data-view="refs:screenspot_pro">SS-Pro + publiés</button>
+            <button class="pill-btn" data-view="refs:osworld_g">OSWorld-G + publiés</button>
+            <button class="pill-btn" data-view="runs:screenspot_pro_full">SS-Pro · nos runs</button>
+            <button class="pill-btn" data-view="runs:osworld_g_full">OSWorld-G · nos runs</button>
+            <button class="pill-btn" data-view="runs:screenspot_pro_seed42">Seed-42 vs 4B</button>
+          </div>
+          <button class="export-btn" data-export>Exporter PNG 2× Retina</button>
+        </div>
+      </div>
+      <div class="aa-frame plate-frame">
+        <div class="aa-header">
+          <div>
+            <h2 class="aa-title" id="p2-title"></h2>
+            <p class="aa-sub" id="p2-sub"></p>
+          </div>
+          <div class="aa-watermark">Holo-Optimise</div>
+        </div>
+        <div class="aa-legend-row" id="p2-legend"></div>
+        <svg id="p2-svg" class="svg-fluid" viewBox="0 0 1040 440"></svg>
+        <div class="src-foot" id="p2-foot"></div>
+      </div>
+    </section>
+
+    <!-- PLATE 03 — Anthropic parchment table + effort curve -->
+    <section id="plate-anthropic" data-plate="03-parchment">
+      <div class="plate-meta">
+        <span class="plate-tag">PLANCHE 03 · ANTHROPIC — TABLEAU PARCHEMIN + COURBE D'EFFORT</span>
+        <div class="plate-actions"><button class="export-btn" data-export>Exporter PNG 2× Retina</button></div>
+      </div>
+      <div class="anth-frame plate-frame">
+        <h2 class="anth-title">Holo-0.8B: post-training a 0.8B grounding model</h2>
+        <p class="anth-lead" id="p3-lead"></p>
+        <table class="anth-table" id="p3-table"></table>
+        <div class="anth-chart-box">
+          <div class="anth-chart-head">
+            <div class="anth-chart-title">Accuracy vs. test-time compute</div>
+            <div class="anth-chart-right">Mean model calls per click</div>
+          </div>
+          <svg id="p3-svg" class="svg-fluid" viewBox="0 0 980 360"></svg>
+        </div>
+        <p class="anth-caption" id="p3-caption"></p>
+        <div class="src-foot" id="p3-foot"></div>
+      </div>
+    </section>
+
+    <!-- PLATE 04 — Qwen small multiples -->
+    <section id="plate-qwen" data-plate="04-grid">
+      <div class="plate-meta">
+        <span class="plate-tag">PLANCHE 04 · QWEN — GRILLE 2 × 4 À BARRES DÉGRADÉES</span>
+        <div class="plate-actions"><button class="export-btn" data-export>Exporter PNG 2× Retina</button></div>
+      </div>
+      <div class="qwen-frame plate-frame">
+        <h2 class="qwen-title">Holo-0.8B across GUI grounding benchmarks</h2>
+        <p class="qwen-sub" id="p4-sub"></p>
+        <div class="qwen-grid" id="p4-grid"></div>
+        <div class="qwen-legend" id="p4-legend"></div>
+        <div class="src-foot" id="p4-foot" style="text-align:center"></div>
+      </div>
+    </section>
+
+    <!-- PLATE 05 — H Company Table 1 -->
+    <section id="plate-hco" data-plate="05-table1">
+      <div class="plate-meta">
+        <span class="plate-tag">PLANCHE 05 · H COMPANY — TABLE 1 (COLONNE ENCADRÉE VERMILLON)</span>
+        <div class="plate-actions"><button class="export-btn" data-export>Exporter PNG 2× Retina</button></div>
+      </div>
+      <div class="hco-frame plate-frame">
+        <h2 class="hco-title">Table 1: GUI grounding results against published small models</h2>
+        <table class="hco-table" id="p5-table"></table>
+        <div class="src-foot" id="p5-foot"></div>
+      </div>
+    </section>
+
+    <!-- PLATE 06 — Grounding leaderboard (simple / detailed, expandable rows) -->
+    <section id="plate-lb" data-plate="06-leaderboard">
+      <div class="plate-meta">
+        <span class="plate-tag">PLANCHE 06 · SCREENSPOT-PRO LEADERBOARD — SIMPLE / DETAILED</span>
+        <div class="plate-actions">
+          <div class="pill-group" data-group="lb">
+            <button class="pill-btn active" data-view="neighbours">Simple View</button>
+            <button class="pill-btn" data-view="detailed">Detailed View</button>
+          </div>
+          <button class="export-btn" data-export>Exporter PNG 2× Retina</button>
+        </div>
+      </div>
+      <div class="lb-frame plate-frame">
+        <h2 class="lb-title">ScreenSpot-Pro</h2>
+        <p class="lb-sub" id="p6-sub"></p>
+        <table class="lb-table" id="p6-table"></table>
+        <div class="src-foot" id="p6-foot"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+  "use strict";
+  let B = null;
+
+  /* ------------------------------------------------------------------ */
+  /* Palette (no purple). Roles map to fixed colours on every plate.    */
+  /* ------------------------------------------------------------------ */
+  const C = {
+    router: "#D94E1F",   // vermilion: ours, 2x 0.8B router
+    single: "#EA580C",   // amber: ours, single 0.8B multi-pass
+    onepass: "#0F766E",  // teal: ours, single 0.8B one pass
+    base: "#94A3B8",     // slate: Holo3.1-0.8B in our harness
+    ref4b: "#111827",    // charcoal: Holo3.1-4B in our harness
+    holo31: "#111827",   // charcoal: Holo3.1 family, reported
+    owl: "#5B8273",      // sage: GUI-Owl-1.5, reported
+    venus: "#475569",    // dark slate: UI-Venus, reported
+    ink: "#111827", mute: "#6B7280", grid: "#E5E7EB",
+  };
+  const FAMILY_COLOR = { "Holo3.1": C.holo31, "GUI-Owl-1.5": C.owl, "UI-Venus-1.5": C.venus, "UI-Venus-2": C.venus };
+  const ROLE_COLOR = { ours_router: C.router, ours_zoom: C.single, ours_1pass: C.onepass, baseline: C.base, reference: C.ref4b };
+
+  /* ------------------------------------------------------------------ */
+  /* Data access: every number comes from the bundle.                    */
+  /* ------------------------------------------------------------------ */
+  function R(suite, id) {
+    const r = B.suites[suite].runs.find(x => x.run_id === id);
+    if (!r) throw new Error(`run ${id} missing from ${suite}`);
+    return r;
+  }
+  function EXT(id) {
+    const m = B.external_references.models.find(x => x.id === id);
+    if (!m) throw new Error(`external ${id} missing`);
+    return m;
+  }
+  const f1 = v => (v == null ? "—" : Number(v).toFixed(1));
+  const f2 = v => (v == null ? "—" : Number(v).toFixed(2));
+  function fp(p) {
+    if (p == null) return "—";
+    if (p < 1e-3) { const [m, e] = p.toExponential(1).split("e"); return `${m}e${e}`; }
+    return p.toFixed(p < 0.01 ? 4 : 3);
+  }
+  const ms = v => `${Math.round(v).toLocaleString("en-US")} ms`;
+  const isRouter = r => Array.isArray(r.router_sources) && r.router_sources.length > 0;
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+  const KEY = {
+    ssBase: ["screenspot_pro_full", "full_sspro_08b_baseline"],
+    ssReg: ["screenspot_pro_full", "full_sspro_v2opd27_qk75_reground"],
+    ssZc: ["screenspot_pro_full", "full_sspro_v2opd27_qk75_zc"],
+    ssRtr: ["screenspot_pro_full", "full_sspro_router_2spec_v2_base"],
+    osBase: ["osworld_g_full", "full_oswg_08b_baseline"],
+    os1p: ["osworld_g_full", "full_oswg_v2opd27_qk75_1pass"],
+    osReg: ["osworld_g_full", "full_oswg_v2opd27_qk75_reground"],
+    osZc: ["osworld_g_full", "full_oswg_v2opd27_qk75_zc"],
+    v2Base: ["screenspot_v2_confirm", "devconfirm_08b_baseline"],
+    v21p: ["screenspot_v2_confirm", "devconfirm_v2opd27_qk75_1pass"],
+    s2Base: ["screenspot_pro_seed42", "sspro_08b_baseline"],
+    s2Holo4: ["screenspot_pro_seed42", "sspro200_holo4_08b_from27b_reczoom"],
+    s2Ref4B: ["screenspot_pro_seed42", "sspro_4b_baseline"],
+  };
+  const K = name => R(...KEY[name]);
+
+  /* ------------------------------------------------------------------ */
+  /* Text measurement and collision-free label placement                 */
+  /* ------------------------------------------------------------------ */
+  const _ctx = document.createElement("canvas").getContext("2d");
+  function textW(t, size, weight = 400) {
+    _ctx.font = `${weight} ${size}px Inter, sans-serif`;
+    return _ctx.measureText(t).width;
+  }
+  /* items: {x, y, r, text, size, weight, color}; returns svg markup */
+  function segHitsBox(s, b) {
+    const inside = (x, y) => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2;
+    if (inside(s[0], s[1]) || inside(s[2], s[3])) return true;
+    const cross = (ax, ay, bx, by, cx, cy, dx, dy) => {
+      const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+      if (d === 0) return false;
+      const u = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d;
+      const v = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+      return u >= 0 && u <= 1 && v >= 0 && v <= 1;
+    };
+    const [x1, y1, x2, y2] = s;
+    return cross(x1, y1, x2, y2, b.x1, b.y1, b.x2, b.y1) || cross(x1, y1, x2, y2, b.x1, b.y2, b.x2, b.y2) ||
+           cross(x1, y1, x2, y2, b.x1, b.y1, b.x1, b.y2) || cross(x1, y1, x2, y2, b.x2, b.y1, b.x2, b.y2);
+  }
+  /* segments: [[x1, y1, x2, y2], ...] lines that labels must not cross */
+  function placeLabels(items, bounds, segments = []) {
+    const boxes = [];
+    const dots = items.map(it => ({ x: it.x, y: it.y, r: it.r + 3 }));
+    const dirs = [
+      [1, -0.6, "start"], [1, 0.35, "start"], [-1, -0.6, "end"], [-1, 0.35, "end"],
+      [0, -1, "middle"], [0, 1.3, "middle"], [1, 1.1, "start"], [-1, 1.1, "end"],
+    ];
+    const overlaps = (a, b) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+    let out = "";
+    // Place the most important labels first.
+    const order = items.map((it, i) => i).sort((a, b) => (items[b].weight || 400) - (items[a].weight || 400));
+    const result = new Array(items.length);
+    for (const i of order) {
+      const it = items[i];
+      const w = textW(it.text, it.size, it.weight), h = it.size * 1.15;
+      let chosen = null;
+      outer:
+      for (const k of [1, 1.6, 2.4, 3.4, 4.6, 6]) {
+        for (const [dx, dy, anchor] of dirs) {
+          const d = (it.r + 6) * k;
+          const lx = it.x + dx * d, ly = it.y + dy * d + (dy === 0 ? 0 : 0) + it.size * 0.35;
+          const x1 = anchor === "start" ? lx : anchor === "end" ? lx - w : lx - w / 2;
+          const box = { x1: x1 - 2, x2: x1 + w + 2, y1: ly - it.size * 0.85, y2: ly - it.size * 0.85 + h };
+          if (box.x1 < bounds.x1 || box.x2 > bounds.x2 || box.y1 < bounds.y1 || box.y2 > bounds.y2) continue;
+          if (boxes.some(b => overlaps(b, box))) continue;
+          if (dots.some(p => p.x + p.r > box.x1 && p.x - p.r < box.x2 && p.y + p.r > box.y1 && p.y - p.r < box.y2)) continue;
+          if (segments.some(sg => segHitsBox(sg, box))) continue;
+          chosen = { lx, ly, anchor, box, k };
+          break outer;
+        }
+      }
+      if (!chosen) {
+        const lx = it.x + it.r + 6, ly = it.y + 4;
+        chosen = { lx, ly, anchor: "start", box: { x1: lx, x2: lx + w, y1: ly - 10, y2: ly + 4 }, k: 1 };
+      }
+      boxes.push(chosen.box);
+      result[i] = chosen;
+    }
+    items.forEach((it, i) => {
+      const c = result[i];
+      if (c.k > 1) {
+        const tx = c.anchor === "start" ? c.box.x1 + 1 : c.anchor === "end" ? c.box.x2 - 1 : (c.box.x1 + c.box.x2) / 2;
+        const ty = (c.box.y1 + c.box.y2) / 2;
+        out += `<line x1="${it.x.toFixed(1)}" y1="${it.y.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#CBD5E1" stroke-width="1"/>`;
+      }
+      out += `<text x="${c.lx.toFixed(1)}" y="${c.ly.toFixed(1)}" text-anchor="${c.anchor}" font-size="${it.size}" font-weight="${it.weight || 400}" fill="${it.color || C.ink}">${esc(it.text)}</text>`;
+    });
+    return out;
+  }
+
+  function roundedTopBar(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h);
+    return `M ${x} ${y + h} L ${x} ${y + r} Q ${x} ${y} ${x + r} ${y} L ${x + w - r} ${y} Q ${x + w} ${y} ${x + w} ${y + r} L ${x + w} ${y + h} Z`;
+  }
+
+  function sourceLine(keys) {
+    const src = B.external_references.sources;
+    return keys.map(k => `${esc(src[k].short)} (${esc(src[k].url.replace(/^https:\/\//, ""))})`).join("; ");
+  }
+  const REF_NOTE = () => `Reported scores are copied from the authors' publications (accessed ${B.external_references.accessed}) and were not re-run by us.`;
+
+  /* ================================================================== */
+  /* PLATE 01 — Pareto (size or latency, one GPU at a time)              */
+  /* ================================================================== */
+  let p1View = "size:screenspot_pro";
+  function renderP1() {
+    const [mode, a, b] = p1View.split(":");
+    if (mode === "size") return renderP1Size(a);
+    return renderP1Latency(a, b);
+  }
+
+  function median(a) { const b = [...a].sort((x, y) => x - y), n = b.length; return n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; }
+  function frameAxes(m, pw, ph) {
+    return `<line x1="${m.l}" y1="${m.t}" x2="${m.l}" y2="${m.t + ph}" stroke="#D1D5DB" stroke-width="1.2"/>
+            <line x1="${m.l}" y1="${m.t + ph}" x2="${m.l + pw}" y2="${m.t + ph}" stroke="#D1D5DB" stroke-width="1.2"/>`;
+  }
+  function paretoPath(pts, sx, sy) {
+    const sorted = [...pts].sort((p, q) => p.x - q.x || q.y - p.y);
+    const front = [];
+    let best = -Infinity;
+    for (const p of sorted) if (p.y > best) { front.push(p); best = p.y; }
+    if (front.length < 2) return { svg: "", segs: [] };
+    const xy = front.map(p => [sx(p.x), sy(p.y)]);
+    const d = xy.map((q, i) => `${i ? "L" : "M"} ${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(" ");
+    const segs = xy.slice(1).map((q, i) => [xy[i][0], xy[i][1], q[0], q[1]]);
+    return { svg: `<path d="${d}" fill="none" stroke="#111827" stroke-width="1.5" stroke-dasharray="2 4"/>`, segs };
+  }
+
+  function renderP1Size(bench) {
+    const isSS = bench === "screenspot_pro";
+    const base = isSS ? K("ssBase") : K("osBase");
+    const single = isSS ? K("ssZc") : K("osZc");
+    const router = isSS ? K("ssRtr") : null;
+    const benchTitle = isSS ? "ScreenSpot-Pro" : "OSWorld-G";
+    document.getElementById("p1-title").textContent = `${benchTitle}: accuracy vs. model size`;
+    document.getElementById("p1-sub").textContent = isSS
+      ? "All 1,581 items · total parameters, log scale · up and to the left is better"
+      : "Ours: n = 470 bbox items · total parameters, log scale · up and to the left is better";
+
+    const ext = B.external_references.models.filter(m => m.scores[bench] != null);
+    const pts = [];
+    ext.forEach(m => pts.push({ x: m.params_b, y: m.scores[bench], label: m.label + (isSS ? "" : " †"), color: FAMILY_COLOR[m.family], fam: m.family, kind: "ext" }));
+    pts.push({ x: 0.8, y: base.accuracy_pct, label: "Holo3.1-0.8B (our harness)", color: C.base, kind: "base" });
+    pts.push({ x: 0.8, y: single.accuracy_pct, label: "Holo-0.8B, ours", color: C.single, kind: "ours" });
+    if (router) pts.push({ x: 1.6, y: router.accuracy_pct, label: "Holo-0.8B router (2 × 0.8B), ours", color: C.router, kind: "ours" });
+
+    const svg = document.getElementById("p1-svg");
+    const W = 1040, H = 470, m = { t: 20, r: 40, b: 58, l: 64 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const lx0 = Math.log10(0.5), lx1 = Math.log10(48);
+    const ys = pts.map(p => p.y);
+    const ymin = Math.floor((Math.min(...ys) - 4) / 5) * 5, ymax = Math.ceil((Math.max(...ys) + 3) / 5) * 5;
+    const sx = v => m.l + ((Math.log10(v) - lx0) / (lx1 - lx0)) * pw;
+    const sy = v => m.t + ph - ((v - ymin) / (ymax - ymin)) * ph;
+
+    let h = `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="#FCFCFD"/>`;
+    // Most attractive quadrant: smaller than the median size and more accurate than the median score of the plotted models.
+    const qx = median(pts.map(p => p.x)), qy = median(pts.map(p => p.y));
+    h += `<rect x="${m.l}" y="${m.t}" width="${(sx(qx) - m.l).toFixed(1)}" height="${(sy(qy) - m.t).toFixed(1)}" fill="#ECF9EC"/>`;
+    for (let yv = ymin; yv <= ymax; yv += 5) {
+      const py = sy(yv);
+      h += `<line x1="${m.l}" y1="${py}" x2="${m.l + pw}" y2="${py}" stroke="#F1F5F9"/>`;
+      h += `<text x="${m.l - 10}" y="${py + 4}" text-anchor="end" font-size="12" fill="${C.mute}">${yv}%</text>`;
+    }
+    for (const xv of [0.5, 1, 2, 4, 8, 16, 32]) {
+      const px = sx(xv);
+      h += `<line x1="${px}" y1="${m.t + ph}" x2="${px}" y2="${m.t + ph + 5}" stroke="#9CA3AF"/>`;
+      h += `<text x="${px}" y="${m.t + ph + 21}" text-anchor="middle" font-size="12" fill="${C.mute}">${xv}B</text>`;
+    }
+    h += frameAxes(m, pw, ph);
+    const front = paretoPath(pts, sx, sy);
+    h += front.svg;
+    const famLegend = [["Holo3.1", C.holo31], ["GUI-Owl-1.5", C.owl], ["UI-Venus", C.venus]]
+      .filter(([f]) => ext.some(e => e.family.startsWith(f)));
+
+    // Delta arrow, set beside the points: our-harness base -> ours (H Company "Base -> Ours" arrow).
+    const ax = sx(0.8) - 16, ay0 = sy(base.accuracy_pct) - 2, ay1 = sy(single.accuracy_pct) + 4;
+    h += `<defs><marker id="p1-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="${C.router}"/></marker></defs>`;
+    h += `<line x1="${ax}" y1="${ay0}" x2="${ax}" y2="${ay1}" stroke="${C.router}" stroke-width="1.6" marker-end="url(#p1-arrow)"/>`;
+    const dl = `+${f1(single.accuracy_pct - base.accuracy_pct)} pts`;
+    h += `<text x="${ax - 8}" y="${(ay0 + ay1) / 2 + 4}" text-anchor="end" font-size="12" font-weight="700" fill="${C.router}">${dl}</text>`;
+    const segs = [...front.segs, [ax, ay0, ax, ay1], [ax - 8 - textW(dl, 12, 700), (ay0 + ay1) / 2 - 6, ax - 8, (ay0 + ay1) / 2 + 6]];
+
+    const labels = [];
+    pts.forEach(p => {
+      const px = sx(p.x), py = sy(p.y);
+      const r = p.kind === "ours" ? 7 : 5.5;
+      if (p.kind === "base") h += `<circle cx="${px}" cy="${py}" r="${r}" fill="#FFFFFF" stroke="${C.base}" stroke-width="2"/>`;
+      else h += `<circle cx="${px}" cy="${py}" r="${r}" fill="${p.color}" stroke="#FFFFFF" stroke-width="1.5"/>`;
+      labels.push({ x: px, y: py, r, text: `${p.label} ${f1(p.y)}`, size: 12, weight: p.kind === "ours" ? 700 : (p.kind === "base" ? 400 : 500), color: p.kind === "ours" ? C.ink : "#374151" });
+    });
+    h += placeLabels(labels, { x1: m.l + 4, x2: m.l + pw - 2, y1: m.t + 2, y2: m.t + ph - 2 }, segs);
+    h += `<text x="${m.l + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="13" font-weight="500" fill="${C.ink}">Total parameters (billions, log scale)</text>`;
+    h += `<text x="18" y="${m.t + ph / 2}" text-anchor="middle" transform="rotate(-90 18 ${m.t + ph / 2})" font-size="13" font-weight="500" fill="${C.ink}">${benchTitle} accuracy (%)</text>`;
+    svg.innerHTML = h;
+
+    document.getElementById("p1-legend").innerHTML = `
+      <span class="aa-leg-item"><span class="aa-leg-swatch" style="background:#ECF9EC;border:1px solid #BBF7D0"></span>Most attractive quadrant (smaller and better than median)</span>
+      <span class="aa-leg-item"><span style="border-top:2px dotted #111827;width:18px;display:inline-block"></span>Pareto frontier</span>
+      <span class="aa-leg-item"><span class="aa-leg-dot" style="background:${C.router}"></span>Ours</span>
+      <span class="aa-leg-item"><span class="aa-leg-ring"></span>Holo3.1-0.8B, our harness</span>
+      ${famLegend.map(([f, c]) => `<span class="aa-leg-item"><span class="aa-leg-dot" style="background:${c}"></span>${f} (reported)</span>`).join("")}`;
+
+    const srcKeys = [...new Set(ext.map(e => e.source))];
+    const cmp = B.external_references.comparability;
+    document.getElementById("p1-foot").innerHTML =
+      `${REF_NOTE()} ${isSS ? esc(cmp.screenspot_pro) : "† " + esc(cmp.osworld_g)} The router runs two 0.8B models and is plotted at 1.6B total parameters.<br/>Sources: ${sourceLine(srcKeys)}.`;
+  }
+
+  function renderP1Latency(suiteId, gpu) {
+    const suite = B.suites[suiteId];
+    const runs = suite.runs.filter(r => r.gpu === gpu && !isRouter(r));
+    const excluded = suite.runs.filter(r => r.gpu !== gpu || isRouter(r));
+    const benchTitle = suiteId.startsWith("osworld") ? "OSWorld-G" : "ScreenSpot-Pro";
+    document.getElementById("p1-title").textContent = `${benchTitle}: accuracy vs. latency on ${gpu}`;
+    document.getElementById("p1-sub").textContent = `n = ${suite.n.toLocaleString("en-US")} · median latency per click, single ${gpu} GPU, batch size 1 · up and to the left is better`;
+
+    const svg = document.getElementById("p1-svg");
+    const W = 1040, H = 470, m = { t: 20, r: 40, b: 58, l: 64 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const xs = runs.map(r => r.p50_ms), ys = runs.map(r => r.accuracy_pct);
+    const step = Math.max(...xs) > 1200 ? 500 : 100;
+    const xmax = Math.ceil(Math.max(...xs) * 1.12 / step) * step;
+    const ymin = Math.floor((Math.min(...ys) - 3) / 5) * 5, ymax = Math.ceil((Math.max(...ys) + 3) / 5) * 5;
+    const sx = v => m.l + (v / xmax) * pw;
+    const sy = v => m.t + ph - ((v - ymin) / (ymax - ymin)) * ph;
+
+    let h = `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="#FCFCFD"/>`;
+    const qx = median(xs), qy = median(ys);
+    h += `<rect x="${m.l}" y="${m.t}" width="${(sx(qx) - m.l).toFixed(1)}" height="${(sy(qy) - m.t).toFixed(1)}" fill="#ECF9EC"/>`;
+    for (let yv = ymin; yv <= ymax; yv += 5) {
+      const py = sy(yv);
+      h += `<line x1="${m.l}" y1="${py}" x2="${m.l + pw}" y2="${py}" stroke="#F1F5F9"/>`;
+      h += `<text x="${m.l - 10}" y="${py + 4}" text-anchor="end" font-size="12" fill="${C.mute}">${yv}%</text>`;
+    }
+    for (let xv = 0; xv <= xmax; xv += step) {
+      const px = sx(xv);
+      h += `<line x1="${px}" y1="${m.t + ph}" x2="${px}" y2="${m.t + ph + 5}" stroke="#9CA3AF"/>`;
+      h += `<text x="${xv === 0 ? px + 6 : px}" y="${m.t + ph + 21}" text-anchor="middle" font-size="12" fill="${C.mute}">${xv.toLocaleString("en-US")} ms</text>`;
+    }
+    h += frameAxes(m, pw, ph);
+    const front = paretoPath(runs.map(r => ({ x: r.p50_ms, y: r.accuracy_pct })), sx, sy);
+    h += front.svg;
+
+    const labels = [];
+    runs.forEach(r => {
+      const px = sx(r.p50_ms), py = sy(r.accuracy_pct);
+      const ours = r.role.startsWith("ours");
+      const rr = ours ? 7 : 5.5;
+      if (r.role === "baseline") h += `<circle cx="${px}" cy="${py}" r="${rr}" fill="#FFFFFF" stroke="${C.base}" stroke-width="2"/>`;
+      else h += `<circle cx="${px}" cy="${py}" r="${rr}" fill="${ROLE_COLOR[r.role]}" stroke="#FFFFFF" stroke-width="1.5"/>`;
+      labels.push({ x: px, y: py, r: rr, text: `${r.short_label} ${f1(r.accuracy_pct)} · ${ms(r.p50_ms)}`, size: 12, weight: ours ? 600 : 400, color: ours ? C.ink : "#4B5563" });
+    });
+    h += placeLabels(labels, { x1: m.l + 4, x2: m.l + pw - 2, y1: m.t + 2, y2: m.t + ph - 2 }, front.segs);
+    h += `<text x="${m.l + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="13" font-weight="500" fill="${C.ink}">Median latency per click on ${gpu} (ms, lower is faster)</text>`;
+    h += `<text x="18" y="${m.t + ph / 2}" text-anchor="middle" transform="rotate(-90 18 ${m.t + ph / 2})" font-size="13" font-weight="500" fill="${C.ink}">${benchTitle} accuracy (%)</text>`;
+    svg.innerHTML = h;
+
+    const roles = [...new Set(runs.map(r => r.role))];
+    const roleName = { ours_router: "Ours, router", ours_zoom: "Ours, multi-pass", ours_1pass: "Ours, one pass", baseline: "Holo3.1-0.8B, our harness", reference: "Holo3.1-4B, our harness" };
+    document.getElementById("p1-legend").innerHTML = `
+      <span class="aa-leg-item"><span class="aa-leg-swatch" style="background:#ECF9EC;border:1px solid #BBF7D0"></span>Most attractive quadrant (faster and better than median)</span>
+      <span class="aa-leg-item"><span style="border-top:2px dotted #111827;width:18px;display:inline-block"></span>Pareto frontier</span>
+      ${roles.map(ro => `<span class="aa-leg-item">${ro === "baseline" ? '<span class="aa-leg-ring"></span>' : `<span class="aa-leg-dot" style="background:${ROLE_COLOR[ro]}"></span>`}${roleName[ro]}</span>`).join("")}`;
+    document.getElementById("p1-foot").innerHTML =
+      `Only runs measured on ${gpu} are plotted. Not shown: ${excluded.map(r => `${esc(r.short_label)} (${isRouter(r) ? "router, latency summed across GPUs" : r.gpu})`).join(", ")}.`;
+  }
+
+  /* ================================================================== */
+  /* PLATE 02 — vertical bars                                            */
+  /* ================================================================== */
+  let p2View = "refs:screenspot_pro";
+  function renderP2() {
+    const [mode, key] = p2View.split(":");
+    let bars = [], title, sub, foot = "", legend = [];
+    if (mode === "refs") {
+      const isSS = key === "screenspot_pro";
+      const mine = isSS
+        ? [[K("ssRtr"), C.router, "2 × 0.8B"], [K("ssZc"), C.single, "0.8B"], [K("ssReg"), C.onepass, "0.8B"], [K("ssBase"), C.base, "0.8B"]]
+        : [[K("osZc"), C.single, "0.8B"], [K("osReg"), C.onepass, "0.8B"], [K("os1p"), C.onepass, "0.8B"], [K("osBase"), C.base, "0.8B"]];
+      mine.forEach(([r, col, size]) => bars.push({
+        v: r.accuracy_pct, col, name: r.role === "baseline" ? "Holo3.1-0.8B (our harness)" : r.short_label.replace("V2-OPD", "Holo-0.8B"),
+        tag: `${size} · ours`, bold: r.role !== "baseline" }));
+      B.external_references.models.filter(m => m.scores[key] != null && m.params_b <= 9).forEach(m => bars.push({
+        v: m.scores[key], col: FAMILY_COLOR[m.family], name: m.label + (isSS ? "" : " †"), tag: `${m.params_b}B · reported`, bold: false }));
+      title = `${isSS ? "ScreenSpot-Pro" : "OSWorld-G"}: Holo-0.8B vs. published models up to 9B`;
+      sub = isSS ? "Accuracy (%) on all 1,581 items · sorted" : "Accuracy (%) · sorted · ours on the 470-item bbox subset";
+      const keys = [...new Set(B.external_references.models.filter(m => m.scores[key] != null).map(m => m.source))];
+      foot = `${REF_NOTE()} ${isSS ? esc(B.external_references.comparability.screenspot_pro) : "† " + esc(B.external_references.comparability.osworld_g)}<br/>Sources: ${sourceLine(keys)}.`;
+      legend = [[C.router, "Ours, router"], [C.single, "Ours, single model"], [C.onepass, "Ours, Reground / one pass"], [C.base, "Holo3.1-0.8B, our harness"],
+                [C.holo31, "Holo3.1 (reported)"], [C.owl, "GUI-Owl-1.5 (reported)"], [C.venus, "UI-Venus (reported)"]];
+    } else {
+      const suite = B.suites[key];
+      suite.runs.forEach(r => bars.push({
+        v: r.accuracy_pct, col: ROLE_COLOR[r.role], name: r.short_label,
+        tag: isRouter(r) ? "router · multi-GPU" : `${r.gpu} · ${ms(r.p50_ms)}`, bold: r.role.startsWith("ours") }));
+      title = `${suite.title.replace(" (Full)", "")}: all verified runs`;
+      sub = `n = ${suite.n.toLocaleString("en-US")} · accuracy (%) · sorted · each run on one GPU, latency is median per click`;
+      const routers = suite.runs.filter(isRouter);
+      foot = `All runs share the same items and the same frozen harness; McNemar p-values vs. the base run are on plate 06.` +
+        (routers.length ? ` Router latency is the sum of its source runs measured on different GPUs and is not shown.` : "");
+      const roles = [...new Set(suite.runs.map(r => r.role))];
+      const roleName = { ours_router: "Ours, router", ours_zoom: "Ours, multi-pass", ours_1pass: "Ours, one pass", baseline: "Holo3.1-0.8B variants, our harness", reference: "Holo3.1-4B, our harness" };
+      legend = roles.map(ro => [ROLE_COLOR[ro], roleName[ro]]);
+    }
+    bars.sort((a, b) => b.v - a.v);
+    document.getElementById("p2-title").textContent = title;
+    document.getElementById("p2-sub").textContent = sub;
+    document.getElementById("p2-foot").innerHTML = foot;
+    const used = new Set(bars.map(b => b.col));
+    legend = legend.filter(([c]) => used.has(c));
+    document.getElementById("p2-legend").innerHTML = legend.map(([c, n]) => `<span class="aa-leg-item"><span class="aa-leg-swatch" style="background:${c}"></span>${n}</span>`).join("");
+
+    const svg = document.getElementById("p2-svg");
+    const W = 1040, H = 440, m = { t: 16, r: 16, b: 150, l: 46 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const top = Math.max(...bars.map(b => b.v));
+    const tick = top > 60 ? 20 : 10;
+    const ymax = Math.min(100, Math.ceil((top + 4) / tick) * tick);
+    let h = "";
+    for (let yv = 0; yv <= ymax; yv += tick) {
+      const py = m.t + ph - (yv / ymax) * ph;
+      h += `<line x1="${m.l}" y1="${py.toFixed(1)}" x2="${m.l + pw}" y2="${py.toFixed(1)}" stroke="#E5E7EB" stroke-dasharray="3 4"/>`;
+      h += `<text x="${m.l - 10}" y="${(py + 4).toFixed(1)}" text-anchor="end" font-size="11.5" fill="#9CA3AF">${yv.toFixed(0)}%</text>`;
+    }
+    const slot = pw / bars.length, bw = Math.min(64, slot * 0.66);
+    bars.forEach((b, i) => {
+      const cx = m.l + (i + 0.5) * slot, bx = cx - bw / 2;
+      const bh = (b.v / ymax) * ph, by = m.t + ph - bh;
+      h += `<path d="${roundedTopBar(bx, by, bw, bh, 6)}" fill="${b.col}"/>`;
+      h += `<text x="${cx.toFixed(1)}" y="${(by + 22).toFixed(1)}" text-anchor="middle" font-size="${bw < 44 ? 12 : 14}" font-weight="700" fill="#FFFFFF">${f1(b.v)}</text>`;
+      const ly = m.t + ph + 16;
+      h += `<g transform="translate(${(cx + 4).toFixed(1)} ${ly}) rotate(-38)">
+        <text x="0" y="0" text-anchor="end" font-size="12" font-weight="${b.bold ? 600 : 400}" fill="${b.bold ? C.ink : "#4B5563"}">${esc(b.name)}</text>
+        <text x="0" y="14" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10" fill="#9CA3AF">${esc(b.tag)}</text></g>`;
+    });
+    svg.innerHTML = h;
+  }
+
+  /* ================================================================== */
+  /* PLATE 03 — Anthropic parchment                                      */
+  /* ================================================================== */
+  function renderP3() {
+    const ssBase = K("ssBase"), ssReg = K("ssReg"), ssZc = K("ssZc"), ssRtr = K("ssRtr");
+    const osBase = K("osBase"), os1p = K("os1p"), osReg = K("osReg"), osZc = K("osZc");
+    const v2Base = K("v2Base"), v21p = K("v21p");
+    const h31 = EXT("holo31_08b"), owl2 = EXT("guiowl15_2b"), ven2 = EXT("uivenus15_2b");
+
+    document.getElementById("p3-lead").innerHTML =
+      `<strong>Benchmark performance.</strong> Post-training <code>Hcompany/Holo-3.1-0.8B</code> with on-policy distillation from a 27B teacher, selective Q/K restoration and training-free Zoom Consistency adds ` +
+      `+${f1(osZc.paired.delta_pts)} points on OSWorld-G and +${f1(ssZc.paired.delta_pts)} points on ScreenSpot-Pro over the same model in the same harness, at 0.8B parameters.`;
+
+    const cell = (score, note, opts = {}) => ({ score, note, ...opts });
+    const na = (note = "") => ({ score: null, note });
+    const rows = [
+      { cat: "Professional desktop", bench: "ScreenSpot-Pro, 1,581 items",
+        c: [cell(ssRtr.accuracy_pct, `2 × 0.8B router · p = ${fp(ssRtr.paired.mcnemar_p)}`),
+            cell(ssZc.accuracy_pct, `Zoom Consistency · p = ${fp(ssZc.paired.mcnemar_p)}`),
+            cell(ssBase.accuracy_pct, "one pass"),
+            cell(h31.scores.screenspot_pro, "reported"), cell(owl2.scores.screenspot_pro, "reported"), cell(ven2.scores.screenspot_pro, "reported")] },
+      { cat: "Professional icons", bench: "ScreenSpot-Pro, icon targets",
+        c: [cell(ssRtr.icon_pct, `+${f1(ssRtr.icon_pct - ssBase.icon_pct)} pts vs. base`), cell(ssZc.icon_pct, ""), cell(ssBase.icon_pct, ""), na(), na(), na()] },
+      { cat: "Professional text", bench: "ScreenSpot-Pro, text targets",
+        c: [cell(ssRtr.text_pct, `+${f1(ssRtr.text_pct - ssBase.text_pct)} pts vs. base`), cell(ssZc.text_pct, ""), cell(ssBase.text_pct, ""), na(), na(), na()] },
+      { cat: "Ubuntu desktop †", bench: "OSWorld-G, 470 bbox items",
+        c: [cell(osZc.accuracy_pct, `Zoom Consistency · p = ${fp(osZc.paired.mcnemar_p)}`),
+            cell(os1p.accuracy_pct, `one pass · ${ms(os1p.p50_ms)} on A100`),
+            cell(osBase.accuracy_pct, `one pass · ${ms(osBase.p50_ms)} on L4`),
+            cell(h31.scores.osworld_g, "reported, full set"), cell(owl2.scores.osworld_g, "reported, full set"), cell(ven2.scores.osworld_g, "reported, full set")] },
+      { cat: "Cross-platform ‡", bench: "ScreenSpot-v2, 379-item dev subset",
+        c: [cell(v21p.accuracy_pct, `one pass · p = ${fp(v21p.paired.mcnemar_p)}`), na("same run"), cell(v2Base.accuracy_pct, "one pass"),
+            na("not comparable"), na("not comparable"), na("not comparable")] },
+    ];
+    const heads = [
+      ["Holo-0.8B", "ours, best"], ["Holo-0.8B", "ours, single 0.8B"], ["Holo3.1-0.8B", "our harness"],
+      ["Holo3.1-0.8B", "H Company"], ["GUI-Owl-1.5-2B", "Alibaba"], ["UI-Venus-1.5-2B", "Ant Group"],
+    ];
+    let t = `<thead><tr><th></th>${heads.map((hd, i) => `<th class="${i === 0 ? "anth-win-col" : ""}"><span class="anth-th-name">${hd[0]}</span><span class="anth-th-sub">${hd[1]}</span></th>`).join("")}</tr></thead><tbody>`;
+    rows.forEach(r => {
+      const vals = r.c.map(c => c.score).filter(v => v != null);
+      const best = Math.max(...vals);
+      t += `<tr><td><span class="anth-cat">${r.cat}</span><span class="anth-bench">${r.bench}</span></td>`;
+      r.c.forEach((c, i) => {
+        const win = c.score != null && c.score === best;
+        const cls = [i === 0 ? "anth-win-col" : "", win ? "anth-win-cell" : ""].join(" ").trim();
+        t += `<td class="${cls}">${c.score == null ? `<span class="anth-score anth-na">—</span>` : `<span class="anth-score">${f1(c.score)}%</span>`}${c.note ? `<span class="anth-note">${c.note}</span>` : ""}</td>`;
+      });
+      t += `</tr>`;
+    });
+    document.getElementById("p3-table").innerHTML = t + "</tbody>";
+
+    // Effort curve: x = measured mean model calls per click (report.json efficiency.mean_passes).
+    const svg = document.getElementById("p3-svg");
+    const W = 980, H = 360, m = { t: 40, r: 40, b: 50, l: 62 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const ss = [ssReg, ssZc, ssRtr], os = [os1p, osReg, osZc];
+    const all = [...ss, ...os, ssBase, osBase];
+    const ymin = Math.floor((Math.min(...all.map(r => r.accuracy_pct)) - 2) / 5) * 5;
+    const ymax = Math.ceil((Math.max(...all.map(r => r.accuracy_pct)) + 2) / 5) * 5;
+    const xmax = Math.ceil(Math.max(...all.map(r => r.mean_passes)) + 0.5);
+    const sx = v => m.l + ((v - 0.5) / (xmax - 0.5)) * pw;
+    const sy = v => m.t + ph - ((v - ymin) / (ymax - ymin)) * ph;
+    const SAGE = "#4E8072", TERRA = "#D95D2E";
+    let h = `<g font-size="12.5" font-weight="600" fill="#141413">
+      <line x1="${W / 2 - 200}" y1="16" x2="${W / 2 - 178}" y2="16" stroke="${SAGE}" stroke-width="2.4"/><text x="${W / 2 - 170}" y="20">ScreenSpot-Pro (1,581)</text>
+      <line x1="${W / 2 + 10}" y1="16" x2="${W / 2 + 32}" y2="16" stroke="${TERRA}" stroke-width="2.4"/><text x="${W / 2 + 40}" y="20">OSWorld-G (470)</text>
+      <circle cx="${W / 2 + 175}" cy="16" r="4.5" fill="#FAF9F5" stroke="#3D3D3A" stroke-width="1.3"/><text x="${W / 2 + 186}" y="20" font-weight="400">Base, one pass</text></g>`;
+    for (let yv = ymin; yv <= ymax; yv += 5) {
+      const py = sy(yv);
+      if (yv > ymin) h += `<line x1="${m.l}" y1="${py}" x2="${m.l + pw}" y2="${py}" stroke="#E3DFD6"/>`;
+      h += `<text x="${m.l - 10}" y="${py + 4}" text-anchor="end" font-size="11.5" fill="#6B6A65">${yv}%</text>`;
+    }
+    // Open axes with the zig-zag break on Y (axis does not start at zero).
+    h += `<line x1="${m.l}" y1="${m.t}" x2="${m.l}" y2="${m.t + ph - 18}" stroke="#3D3D3A" stroke-width="1.2"/>`;
+    h += `<path d="M ${m.l} ${m.t + ph - 18} L ${m.l - 5} ${m.t + ph - 14} L ${m.l + 5} ${m.t + ph - 9} L ${m.l} ${m.t + ph - 5} L ${m.l} ${m.t + ph}" fill="none" stroke="#3D3D3A" stroke-width="1.2"/>`;
+    h += `<line x1="${m.l}" y1="${m.t + ph}" x2="${m.l + pw}" y2="${m.t + ph}" stroke="#3D3D3A" stroke-width="1.2"/>`;
+    for (let xv = 1; xv <= xmax; xv++) h += `<text x="${sx(xv)}" y="${m.t + ph + 20}" text-anchor="middle" font-size="11.5" fill="#6B6A65">${xv}</text>`;
+    const labels = [], segs = [];
+    function curve(runs, color, names) {
+      runs.slice(1).forEach((r, i) => segs.push([sx(runs[i].mean_passes), sy(runs[i].accuracy_pct), sx(r.mean_passes), sy(r.accuracy_pct)]));
+      h += `<path d="${runs.map((r, i) => `${i ? "L" : "M"} ${sx(r.mean_passes).toFixed(1)} ${sy(r.accuracy_pct).toFixed(1)}`).join(" ")}" fill="none" stroke="${color}" stroke-width="2.2"/>`;
+      runs.forEach((r, i) => {
+        const px = sx(r.mean_passes), py = sy(r.accuracy_pct);
+        h += `<circle cx="${px}" cy="${py}" r="5" fill="${color}" stroke="#191919" stroke-width="1"/>`;
+        labels.push({ x: px, y: py, r: 5, text: `${names[i]} ${f1(r.accuracy_pct)}%`, size: 11.5, weight: 500, color: "#262624" });
+      });
+    }
+    curve(ss, SAGE, ["Reground", "Zoom Consistency", "Router 2 × 0.8B"]);
+    curve(os, TERRA, ["One pass", "Reground", "Zoom Consistency"]);
+    [[ssBase, SAGE], [osBase, TERRA]].forEach(([r, col]) => {
+      const px = sx(r.mean_passes), py = sy(r.accuracy_pct);
+      h += `<circle cx="${px}" cy="${py}" r="4.5" fill="#FAF9F5" stroke="${col}" stroke-width="1.6"/>`;
+      labels.push({ x: px, y: py, r: 5, text: `Base ${f1(r.accuracy_pct)}%`, size: 11.5, weight: 400, color: "#5C5B57" });
+    });
+    h += placeLabels(labels, { x1: m.l + 6, x2: m.l + pw, y1: m.t, y2: m.t + ph - 4 }, segs);
+    h += `<text x="${m.l + pw / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" fill="#141413">Mean model calls per click (measured)</text>`;
+    h += `<text x="18" y="${m.t + ph / 2}" text-anchor="middle" transform="rotate(-90 18 ${m.t + ph / 2})" font-size="12.5" fill="#141413">Accuracy (%)</text>`;
+    svg.innerHTML = h;
+
+    document.getElementById("p3-caption").textContent =
+      `More calls per click buy accuracy: on ScreenSpot-Pro, Zoom Consistency (${ssZc.mean_passes} calls) reaches ${f2(ssZc.accuracy_pct)}% and the two-model router (${ssRtr.mean_passes} calls) ${f2(ssRtr.accuracy_pct)}%, ` +
+      `against ${f2(ssBase.accuracy_pct)}% for the base model in one call. On OSWorld-G the post-trained model alone gains ${f1(os1p.paired.delta_pts)} points in a single call.`;
+    const cmp = B.external_references.comparability;
+    document.getElementById("p3-foot").innerHTML =
+      `Green: best score in the row. p: exact McNemar test, paired against the base model on the same items. † ${esc(cmp.osworld_g)} ‡ ${esc(cmp.screenspot_v2)} ${REF_NOTE()}<br/>` +
+      `Sources: ${sourceLine(["hcompany_holo31_blog_fig2", "gui_owl_15_report", "ui_venus_15_card"])}.`;
+  }
+
+  /* ================================================================== */
+  /* PLATE 04 — Qwen 2x4 multiples                                       */
+  /* ================================================================== */
+  function renderP4() {
+    const ssBase = K("ssBase"), ssZc = K("ssZc"), ssRtr = K("ssRtr");
+    const osBase = K("osBase"), os1p = K("os1p"), osZc = K("osZc");
+    const v2Base = K("v2Base"), v21p = K("v21p");
+    const s2Base = K("s2Base"), s2Holo4 = K("s2Holo4"), s2Ref = K("s2Ref4B");
+    const zc = B.zoom_consistency;
+    const h31 = EXT("holo31_08b"), owl2 = EXT("guiowl15_2b"), ven2 = EXT("uivenus15_2b");
+    const MICRO = "Micro (<0.05%)", SMALL = "Small (0.05-0.2%)";
+    const cells = [
+      { t: "ScreenSpot-Pro", s: "1,581 items", bars: [[ssRtr.accuracy_pct, C.router], [ssZc.accuracy_pct, C.single], [ssBase.accuracy_pct, C.base],
+        [h31.scores.screenspot_pro, C.holo31], [owl2.scores.screenspot_pro, C.owl], [ven2.scores.screenspot_pro, C.venus]] },
+      { t: "OSWorld-G †", s: "470 bbox items", bars: [[osZc.accuracy_pct, C.single], [os1p.accuracy_pct, C.onepass], [osBase.accuracy_pct, C.base],
+        [h31.scores.osworld_g, C.holo31], [owl2.scores.osworld_g, C.owl], [ven2.scores.osworld_g, C.venus]] },
+      { t: "SS-Pro icons", s: `${ssBase.n.toLocaleString("en-US")} items, icon subset`, bars: [[ssRtr.icon_pct, C.router], [ssZc.icon_pct, C.single], [ssBase.icon_pct, C.base]] },
+      { t: "SS-Pro text", s: "text subset", bars: [[ssRtr.text_pct, C.router], [ssZc.text_pct, C.single], [ssBase.text_pct, C.base]] },
+      { t: "SS-Pro micro targets", s: `< 0.05% of screen · n = ${ssBase.bbox_breakdown[MICRO].n}`, bars: [[ssRtr.bbox_breakdown[MICRO].pct, C.router], [ssZc.bbox_breakdown[MICRO].pct, C.single], [ssBase.bbox_breakdown[MICRO].pct, C.base]] },
+      { t: "ScreenSpot-v2 ‡", s: `${v2Base.n}-item dev subset, one pass`, bars: [[v21p.accuracy_pct, C.onepass], [v2Base.accuracy_pct, C.base]] },
+      { t: "Small targets vs. 4B", s: `SS-Pro seed 42, 0.05–0.2% · n = ${s2Base.bbox_breakdown[SMALL].n}`, bars: [[s2Holo4.bbox_breakdown[SMALL].pct, C.single], [s2Ref.bbox_breakdown[SMALL].pct, C.ref4b], [s2Base.bbox_breakdown[SMALL].pct, C.base]] },
+      { t: "Zoom Consistency gate", s: `zc ≥ ${zc.threshold} (${f1(zc.high_gate.share_pct)}%) vs. below`, bars: [[zc.high_gate.accuracy_pct, C.single], [zc.low_gate.accuracy_pct, C.base]] },
+    ];
+    document.getElementById("p4-sub").textContent = "Accuracy (%) · ours and the base model measured in one frozen harness · reported scores from the authors";
+    document.getElementById("p4-grid").innerHTML = cells.map((cell, ci) => {
+      const W = 230, H = 140, top = 22, bot = 4, ch = H - top - bot;
+      const n = cell.bars.length, gap = 8, bw = Math.min(30, (W - gap * (n - 1)) / n);
+      const total = n * bw + (n - 1) * gap, x0 = (W - total) / 2;
+      const vmax = Math.max(...cell.bars.map(b => b[0]));
+      const scale = 100;
+      const defs = cell.bars.map((b, bi) => `<linearGradient id="qg-${ci}-${bi}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${b[1]}" stop-opacity="0.95"/><stop offset="100%" stop-color="${b[1]}" stop-opacity="0.08"/></linearGradient>`).join("");
+      const rects = cell.bars.map((b, bi) => {
+        const x = x0 + bi * (bw + gap), hgt = Math.max(6, (b[0] / scale) * ch * (100 / Math.max(vmax * 1.12, 1)));
+        const y = H - bot - hgt, top1 = b[0] === vmax;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${hgt.toFixed(1)}" fill="url(#qg-${ci}-${bi})"/>
+                <text x="${(x + bw / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" font-size="${n > 4 ? 10.5 : 11.5}" font-weight="${top1 ? 700 : 500}" fill="${top1 ? C.ink : "#4B5563"}">${f1(b[0])}</text>`;
+      }).join("");
+      return `<div><div class="qwen-cell-title">${cell.t}</div><div class="qwen-cell-sub">${cell.s}</div>
+        <svg viewBox="0 0 ${W} ${H}" class="svg-fluid"><defs>${defs}</defs>${rects}</svg></div>`;
+    }).join("");
+    const leg = [[C.router, "Holo-0.8B, router 2 × 0.8B"], [C.single, "Holo-0.8B, multi-pass"], [C.onepass, "Holo-0.8B, one pass"], [C.base, "Holo3.1-0.8B, our harness"],
+                 [C.ref4b, "Holo3.1: 0.8B reported (row 1), 4B in our harness (row 2)"], [C.owl, "GUI-Owl-1.5-2B, reported"], [C.venus, "UI-Venus-1.5-2B, reported"]];
+    document.getElementById("p4-legend").innerHTML = leg.map(([c, n], i) => `<span class="qwen-leg-item"><span class="qwen-leg-bar" style="background:${c}"></span>${i < 3 ? `<strong>${n}</strong>` : n}</span>`).join("");
+    const cmp = B.external_references.comparability;
+    document.getElementById("p4-foot").innerHTML = `† ${esc(cmp.osworld_g)} ‡ ${esc(cmp.screenspot_v2)} ${REF_NOTE()}`;
+  }
+
+  /* ================================================================== */
+  /* PLATE 05 — H Company Table 1                                        */
+  /* ================================================================== */
+  function renderP5() {
+    const ssBase = K("ssBase"), ssZc = K("ssZc"), ssRtr = K("ssRtr"), osZc = K("osZc"), osBase = K("osBase");
+    const h31 = EXT("holo31_08b"), owl2 = EXT("guiowl15_2b"), ven2 = EXT("uivenus15_2b"), h314 = EXT("holo31_4b"), owl4 = EXT("guiowl15_4b");
+    // Columns 0..4 are <= 2B (underline the best of these), 5..6 are 4B models.
+    const cols = [
+      { n: "Holo-0.8B", s: "ours, one model", feat: true }, { n: "Holo-0.8B", s: "ours, router 2 × 0.8B" }, { n: "Holo3.1-0.8B", s: "H Company" },
+      { n: "GUI-Owl-1.5-2B", s: "Alibaba" }, { n: "UI-Venus-1.5-2B", s: "Ant Group" }, { n: "Holo3.1-4B", s: "H Company" }, { n: "GUI-Owl-1.5-4B", s: "Alibaba" },
+    ];
+    const rows = [
+      { summary: true, group: "Summary", name: "ScreenSpot-Pro", v: [ssZc.accuracy_pct, ssRtr.accuracy_pct, h31.scores.screenspot_pro, owl2.scores.screenspot_pro, ven2.scores.screenspot_pro, h314.scores.screenspot_pro, owl4.scores.screenspot_pro] },
+      { group: "ScreenSpot-Pro breakdown", name: "Text targets", v: [ssZc.text_pct, ssRtr.text_pct, null, null, null, null, null] },
+      { name: "Icon targets", v: [ssZc.icon_pct, ssRtr.icon_pct, null, null, null, null, null] },
+      { name: "Gain over base, same harness", v: [ssZc.paired.delta_pts, ssRtr.paired.delta_pts, null, null, null, null, null], signed: true },
+      { group: "Desktop OS", name: "OSWorld-G †", v: [osZc.accuracy_pct, null, h31.scores.osworld_g, owl2.scores.osworld_g, ven2.scores.osworld_g, h314.scores.osworld_g, owl4.scores.osworld_g] },
+      { name: "Gain over base, same harness", v: [osZc.paired.delta_pts, null, null, null, null, null, null], signed: true },
+    ];
+    let t = `<thead><tr class="hco-groups"><th></th><th class="hco-g" colspan="5">At most 2B parameters</th><th class="hco-g" colspan="2">4B parameters</th></tr>
+      <tr class="hco-cols"><th></th>${cols.map(c => `<th class="${c.feat ? "hco-feat" : ""}"><span class="hco-th-name">${c.n}</span><span class="hco-th-sub">${c.s}</span></th>`).join("")}</tr></thead><tbody>`;
+    rows.forEach(r => {
+      const small = r.v.slice(0, 5).filter(v => v != null);
+      const best = small.length ? Math.max(...small) : null;
+      t += `<tr class="${r.summary ? "hco-summary" : ""}"><td>${r.group ? `<span class="hco-group">${r.group}</span>` : ""}${r.name}</td>`;
+      r.v.forEach((v, i) => {
+        const feat = cols[i].feat ? "hco-feat" : "";
+        let txt;
+        if (v == null) txt = `<span class="hco-dash">—</span>`;
+        else {
+          const s = r.signed ? `+${f1(v)} pts` : `${f1(v)}%`;
+          txt = (i < 5 && v === best && !r.signed) ? `<span class="hco-win">${s}</span>` : (i >= 5 ? `<span class="hco-muted">${s}</span>` : s);
+        }
+        t += `<td class="${feat}">${txt}</td>`;
+      });
+      t += `</tr>`;
+    });
+    document.getElementById("p5-table").innerHTML = t + "</tbody>";
+    const cmp = B.external_references.comparability;
+    document.getElementById("p5-foot").innerHTML =
+      `Underline: best of the models in this table at 2B parameters or fewer (the public ScreenSpot-Pro leaderboard lists stronger 1B and 2B entries with zoom-in, see plate 06). Ours: single 0.8B model with Zoom Consistency (${ssZc.mean_passes} calls per click on ScreenSpot-Pro); the router runs two 0.8B models. ` +
+      `${esc(cmp.screenspot_pro)} † ${esc(cmp.osworld_g)} In our harness the base Holo3.1-0.8B scores ${f1(ssBase.accuracy_pct)}% on ScreenSpot-Pro and ${f1(osBase.accuracy_pct)}% on the OSWorld-G subset. ${REF_NOTE()}<br/>` +
+      `Sources: ${sourceLine(["hcompany_holo31_blog_fig2", "gui_owl_15_report", "ui_venus_15_card"])}.`;
+  }
+
+  /* ================================================================== */
+  /* PLATE 06 — ScreenSpot-Pro leaderboard, simple / detailed            */
+  /* ================================================================== */
+  let p6View = "neighbours";
+  const p6Open = new Set(["full_sspro_router_2spec_v2_base"]);
+  function renderP6() {
+    const suite = B.suites.screenspot_pro_full;
+    const lb = B.leaderboard_screenspot_pro;
+    const DOM = ["Development", "Creative", "CAD", "Scientific", "Office", "OS"];
+    const detailed = p6View === "detailed";
+    const showIds = ["full_sspro_router_2spec_v2_base", "full_sspro_v2opd27_qk75_zc", "full_sspro_v2opd27_qk75_reground", "full_sspro_08b_baseline"];
+    const ours = (detailed ? suite.runs : suite.runs.filter(r => showIds.includes(r.run_id))).map(r => ({
+      ours: true, r, name: r.label.replace("Holo-3.1", "Holo3.1").replace(/ 2x /, " 2 × "),
+      size: isRouter(r) ? "2 × 0.8B" : "0.8B", avg: r.accuracy_pct, text: r.text_pct, icon: r.icon_pct, dom: r.domain_breakdown }));
+    // Rank every row against the full public leaderboard.
+    const all = [...lb.entries.map(e => ({ ours: false, name: e.name, avg: e.avg, text: e.text, icon: e.icon })), ...ours];
+    all.sort((a, b) => b.avg - a.avg);
+    all.forEach((x, i) => { x.rank = i + 1; });
+    let rows;
+    if (detailed) rows = all.filter(x => x.ours);
+    else {
+      const best = all.findIndex(x => x.ours);
+      const last = all.length - 1 - [...all].reverse().findIndex(x => x.ours && x.r.role !== "baseline");
+      rows = all.slice(Math.max(0, best - 6), Math.min(all.length, last + 5));
+    }
+    document.getElementById("p6-sub").textContent = detailed
+      ? `${suite.n.toLocaleString("en-US")} items · every run we measured · per-domain accuracy · click a row to expand`
+      : `${suite.n.toLocaleString("en-US")} items · our runs placed in the public leaderboard (${lb.entries.length} entries, snapshot ${lb.source.commit.slice(0, 7)}) · click a row to expand`;
+    let t = `<thead><tr><th class="l"></th><th class="l">#</th><th class="l">Model</th>${detailed ? `<th class="l">Size</th>${DOM.map(d => `<th>${d}</th>`).join("")}` : ""}<th>Text</th><th>Icon</th><th>Avg</th></tr></thead><tbody>`;
+    rows.forEach(x => {
+      const id = x.ours ? x.r.run_id : null;
+      const open = id && p6Open.has(id);
+      t += `<tr class="lb-row ${x.ours ? "ours" : ""}" ${id ? `data-run="${id}"` : ""}>
+        <td class="l">${id ? `<span class="lb-toggle">${open ? "▼" : "▶"}</span>` : ""}</td>
+        <td class="l lb-rank">${x.rank}</td>
+        <td class="l"><span class="lb-model">${esc(x.name)}</span>${x.ours ? `<span class="lb-tag ours">${x.r.role === "baseline" ? "base model, our harness" : "ours"}</span>` : ""}</td>
+        ${detailed ? `<td class="l">${x.size}</td>${DOM.map(d => `<td>${x.dom ? f1(x.dom[d].pct) : "—"}</td>`).join("")}` : ""}
+        <td>${f1(x.text)}</td><td>${f1(x.icon)}</td>
+        <td class="lb-avg">${f2(x.avg)}</td></tr>`;
+      if (open) {
+        const r = x.r, p = r.paired;
+        const oracle = B.oracle_unions[r.run_id];
+        t += `<tr class="lb-detail"><td colspan="${detailed ? 13 : 6}">
+          <span class="k">run_id</span> ${r.run_id} · <span class="k">95% CI</span> [${f2(r.ci_low_pct)}, ${f2(r.ci_high_pct)}] · <span class="k">parse fail</span> ${f2(r.parse_fail_pct)}%<br/>
+          ${p ? `<span class="k">vs. base</span> ${p.delta_pts >= 0 ? "+" : ""}${f2(p.delta_pts)} pts · <span class="k">+n01/−n10</span> +${p.n01_improved}/−${p.n10_regressed} · <span class="k">McNemar p</span> ${fp(p.mcnemar_p)}<br/>` : ""}
+          <span class="k">calls per click</span> ${r.mean_passes} · <span class="k">latency</span> ${isRouter(r) ? "sum of source runs on different GPUs, not a wall-clock" : `${ms(r.p50_ms)} median on ${r.gpu}`}
+          ${isRouter(r) ? `<br/><span class="k">sources</span> ${r.router_sources.join(" + ")}${oracle ? ` · <span class="k">oracle</span> ${f2(oracle.accuracy_pct)}%` : ""}` : ""}
+        </td></tr>`;
+      }
+    });
+    const tb = document.getElementById("p6-table");
+    tb.innerHTML = t + "</tbody>";
+    tb.querySelectorAll("tr[data-run]").forEach(tr => tr.addEventListener("click", () => {
+      const id = tr.dataset.run;
+      p6Open.has(id) ? p6Open.delete(id) : p6Open.add(id);
+      renderP6();
+    }));
+    document.getElementById("p6-foot").innerHTML =
+      `Leaderboard rows: overall scores from ${esc(lb.source.repo)}/${esc(lb.source.path)} at commit ${lb.source.commit.slice(0, 7)} (${lb.source.commit_date.slice(0, 10)}), not re-run by us. ` +
+      `Ours: one frozen harness on the same 1,581 items; ranks are where each run would sit if added. Oracle: share of items solved by at least one source model.`;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Controls and PNG export (2x)                                         */
+  /* ------------------------------------------------------------------ */
+  const RENDER = { pareto: v => { p1View = v; renderP1(); }, bars: v => { p2View = v; renderP2(); }, lb: v => { p6View = v; renderP6(); } };
+  document.querySelectorAll(".pill-group[data-group]").forEach(g => {
+    g.querySelectorAll(".pill-btn").forEach(btn => btn.addEventListener("click", () => {
+      g.querySelectorAll(".pill-btn").forEach(b => b.classList.toggle("active", b === btn));
+      RENDER[g.dataset.group](btn.dataset.view);
+    }));
+  });
+
+  function exportName(section) {
+    const active = section.querySelector(".pill-btn.active");
+    const v = active ? "_" + active.dataset.view.replace(/[^a-z0-9]+/gi, "-").toLowerCase() : "";
+    return `holo-optimise_plate-${section.dataset.plate}${v}@2x.png`;
+  }
+  document.querySelectorAll("[data-export]").forEach(btn => btn.addEventListener("click", async () => {
+    const section = btn.closest("section");
+    const frame = section.querySelector(".plate-frame");
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = "Export en cours…";
+    try {
+      await document.fonts.ready;
+      const url = await htmlToImage.toPng(frame, { pixelRatio: 2, cacheBust: true, backgroundColor: getComputedStyle(frame).backgroundColor });
+      const a = document.createElement("a");
+      a.href = url; a.download = exportName(section); a.click();
+      btn.textContent = "PNG exporté";
+    } catch (e) {
+      console.error(e);
+      btn.textContent = "Échec de l'export";
+    } finally {
+      setTimeout(() => { btn.disabled = false; btn.textContent = label; }, 1600);
+    }
+  }));
+
+  fetch("./data/benchmarks_bundle.json")
+    .then(r => r.json())
+    .then(async data => {
+      B = data;
+      await document.fonts.ready;
+      renderP1(); renderP2(); renderP3(); renderP4(); renderP5(); renderP6();
+      window.__PLATES_READY = true;
+    });
+  </script>
+</body>
+</html>
