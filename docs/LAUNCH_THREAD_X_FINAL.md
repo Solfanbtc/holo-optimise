@@ -1,6 +1,6 @@
-# Thread X/Twitter FINAL — Prêt à poster (`6/6 PASS` `check-tweet` v5, `voice_gate_v5 == 1.0`, `p_human` moyen `0.720`)
+# Thread X/Twitter FINAL — Prêt à poster (`7/7 PASS` `check-tweet` v5, `voice_gate_v5 == 1.0`, `p_human` moyen `0.738`)
 
-1 média par tweet, dans l'ordre exact des fichiers livrés dans `Mon Drive/Livrables/Twitter/2026-12-07-holo-final-launch-ready/`.
+1 média par tweet (`01` à `06`), dans l'ordre exact de `Mon Drive/Livrables/Twitter/2026-12-07-holo-final-launch-ready/`.
 
 ---
 
@@ -39,14 +39,21 @@ It is not just throwing more passes at the problem either. At equal compute (sam
 
 ---
 
-## Tweet 6 (`274 chars` | `p_human = 0.633` PASS)
-> Joindre : `06_serif-plate-4@2x.png` (Planche 4 : *Four steps, one 0.8B model.*)
+## Tweet 6 (`222 chars` | `p_human = 0.863` PASS)
+> Joindre : `06_serif-plate-4@2x.png` (Planche 4 : *Four steps, one 0.8B model.* + *What failed*)
+
+Did all of this on about $150 of A100/H100 compute and my Mac M5 at home. When a model is 0.8B, you can test an idea in an hour, look at the actual failed screenshots, throw away what hurts, and run again the same evening.
+
+---
+
+## Tweet 7 (`274 chars` | `p_human = 0.633` PASS)
+> Aucun média (clôture sobre, transparente + clin d'œil H Company)
 
 Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel cc @laurentsifre
 
 ---
 
-## Réponse 7 (à poster immédiatement sous le Tweet 6 — liens seuls pour préserver le reach)
+## Réponse 8 (à poster immédiatement sous le Tweet 7 — liens seuls pour préserver le reach)
 
 Repo, zero-dependency 1,581-screen verifier (`python3 proof/verify_scores.py`), and free Colab T4 demo on your own screenshot:
 https://github.com/Solfanbtc/holo-optimise
