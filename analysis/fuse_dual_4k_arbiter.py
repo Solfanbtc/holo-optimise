@@ -28,11 +28,11 @@ from train.distill_multi_teacher import CATEGORIES, infer_domain_category
 REPO = Path(__file__).resolve().parent.parent
 
 OPTIONAL_EXPERTS: tuple[tuple[str, str, str], ...] = (
-    ("indeed_ui_32b_native", "qwen3_vl_native", "sspro1581_native_indeed_ui_32b.jsonl"),
-    ("kv_ground_8b_native", "qwen3_vl_native", "sspro1581_native_kv_ground_8b.jsonl"),
-    ("gui_owl_32b_native", "qwen3_vl_native", "sspro1581_native_gui_owl_32b.jsonl"),
-    ("holo4_27b_native", "qwen35_native", "sspro1581_native_holo4_27b.jsonl"),
-    ("mai_ui_8b_native", "mai_ui_native", "sspro1581_native_mai_ui_8b.jsonl"),
+    ("indeed_ui_32b_native", "qwen3_vl", "sspro1581_native_indeed_ui_32b.jsonl"),
+    ("kv_ground_8b_native", "qwen3_vl", "sspro1581_native_kv_ground_8b.jsonl"),
+    ("gui_owl_32b_native", "qwen3_vl", "sspro1581_native_gui_owl_32b.jsonl"),
+    ("holo4_27b_native", "qwen35", "sspro1581_native_holo4_27b.jsonl"),
+    ("mai_ui_8b_native", "mai_ui", "sspro1581_native_mai_ui_8b.jsonl"),
     ("mai_ui_8b", "mai_ui", "sspro1581_zoom_mai_ui_8b.jsonl"),
     ("ui_venus_15_30b", "ui_venus_moe", "sspro1581_zoom_ui_venus_15_30b.jsonl"),
 )
@@ -155,10 +155,10 @@ def build_4k_augmented_experts(
             fams[key] = fam
             preds[key] = m_out
 
-    _add_4k_expert("holo4_27b_4k", "qwen35_4k", holo27_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
-    _add_4k_expert("holo4_27b_4k_p2", "qwen35_4k", holo27_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
-    _add_4k_expert("indeed_32b_4k", "qwen3_vl_4k", indeed_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
-    _add_4k_expert("indeed_32b_4k_p2", "qwen3_vl_4k", indeed_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
+    _add_4k_expert("holo4_27b_4k", "qwen35", holo27_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
+    _add_4k_expert("holo4_27b_4k_p2", "qwen35", holo27_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
+    _add_4k_expert("indeed_32b_4k", "qwen3_vl", indeed_4k_map, "fin_p1_x", "fin_p1_y", "fin_x", "fin_y")
+    _add_4k_expert("indeed_32b_4k_p2", "qwen3_vl", indeed_4k_map, "fin_p2_x", "fin_p2_y", "fin_x", "fin_y")
 
     # Populate dedicated 4K Ring-Verifier + Pass-2 Micro-Zoom features on EVERY candidate when 4K maps exist
     if holo27_4k_map or indeed_4k_map:
@@ -280,7 +280,7 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
     arb_4k_log = fit_eval_groupkfold_arbiter(
         ref_rows, exp_names, fams, aug_preds, model_type="logistic", n_splits=5, listwise_weight=0.5
     )
-    arb_4k_ens = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="ensemble", n_splits=5)
+    arb_4k_gbdt = fit_eval_groupkfold_arbiter(ref_rows, exp_names, fams, aug_preds, model_type="gbdt", n_splits=5)
 
     def _decouple(arb_hard):
         sel_map: dict[int, tuple[float, float, float, str]] = {}
@@ -299,10 +299,10 @@ def run_dual_4k_fusion(drive_root: Path, out_dir: Path) -> dict[str, Any]:
         return sel_map, hits_vec
 
     sel_log, hits_log = _decouple(arb_4k_log)
-    sel_ens, hits_ens = _decouple(arb_4k_ens)
-    best_model_type = "ensemble" if sum(hits_ens) > sum(hits_log) else "logistic_listwise"
-    final_sel = sel_ens if best_model_type == "ensemble" else sel_log
-    aug_hits = hits_ens if best_model_type == "ensemble" else hits_log
+    sel_ens, hits_ens = _decouple(arb_4k_gbdt)
+    best_model_type = "gbdt_3seed" if sum(hits_ens) > sum(hits_log) else "logistic_listwise"
+    final_sel = sel_ens if best_model_type == "gbdt_3seed" else sel_log
+    aug_hits = hits_ens if best_model_type == "gbdt_3seed" else hits_log
 
     n = len(ref_rows)
     lo, hi = wilson_ci95(sum(aug_hits), n)

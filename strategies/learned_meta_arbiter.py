@@ -293,6 +293,22 @@ def fit_eval_groupkfold_arbiter(
                 opt.step()
             with torch.no_grad():
                 oof[va] = torch.sigmoid(lin(Xva).squeeze(-1)).numpy()
+        elif model_type == "gbdt":
+            from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore[import-not-found]
+
+            preds_fold = np.zeros(int(va.sum()), dtype=np.float64)
+            for sd_i in range(max(n_seeds, 1)):
+                gbdt = HistGradientBoostingClassifier(
+                    max_depth=3,
+                    max_iter=140,
+                    learning_rate=0.04,
+                    l2_regularization=3.0,
+                    min_samples_leaf=30,
+                    random_state=seed + f * 7 + sd_i * 31,
+                )
+                gbdt.fit(X[tr], y[tr].astype(np.int32))
+                preds_fold += gbdt.predict_proba(X[va])[:, 1] / float(max(n_seeds, 1))
+            oof[va] = preds_fold
         elif model_type == "ensemble":
             # Strictly leak-free fold ensemble: L2-Logistic + Multi-Seed Listwise MLP (+ optional HistGBDT)
             torch.manual_seed(seed + f)
