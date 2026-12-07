@@ -105,7 +105,7 @@ if [ ! -f "${OUT_V4}/report.json" ] && \
     --expert "kv_ground_8b_native:qwen3_vl=${V3_DIR}/sspro1581_native_kv_ground_8b.jsonl" \
     --expert "gui_owl_32b_native:qwen3_vl=${V3_DIR}/sspro1581_native_gui_owl_32b.jsonl" \
     --expert "mai_ui_8b_native:mai_ui=${V3_DIR}/sspro1581_native_mai_ui_8b.jsonl" \
-    --expert "holo4_27b:qwen35=${V3_DIR}/sspro1581_zoom_holo4_27b.jsonl" \
+    --expert "holo4_27b_native:qwen35=${V3_DIR}/sspro1581_native_holo4_27b.jsonl" \
     --finalizer holo4_27b \
     --trigger-mode any_top3_disagree \
     --kde-sigma 0.015 \
