@@ -1,4 +1,4 @@
-# Brief complet pour Gemini : refaire les 4 planches benchmark Holo-optimise et le thread X
+# Brief complet pour Gemini : refaire les 5 planches benchmark Holo-optimise et le thread X
 
 Document autonome. Tout ce qu'il faut pour refaire les visuels est ici : le contexte, la direction artistique validée, les spécifications au pixel près, toutes les données vérifiées, les logos, les pièges à éviter, le texte du thread X et, en annexe, le code source HTML/SVG des planches validées.
 
@@ -8,7 +8,7 @@ Dernière mise à jour : 7 décembre 2026. Dépôt : `https://github.com/Solfanb
 
 ## 0. Consigne à donner à Gemini (à copier-coller avec ce document)
 
-> Tu es directeur artistique et data designer. Tu dois produire 4 images PNG de benchmark pour un thread X (Twitter), au format 16:9, 3200 x 1800 px (canvas logique 1600 x 900 rendu à 2x), fond blanc.
+> Tu es directeur artistique et data designer. Tu dois produire 5 images PNG de benchmark pour un thread X (Twitter), au format 16:9, 3200 x 1800 px (canvas logique 1600 x 900 rendu à 2x), fond blanc.
 >
 > Suis ce document à la lettre :
 > 1. Respecte la direction artistique de la section 2 (« serif bleu ») sans la réinterpréter : fond blanc pur, une seule couleur d'accent (bleu outremer `#1E3FD8`) réservée à notre modèle, titres en Newsreader, tout le reste en Geist.
@@ -271,11 +271,60 @@ Ligne zéro `#C9CFDA` à y = 350. Trois barres de 44 px qui descendent depuis la
 
 | Libellé (2 lignes) | Benchmark | Delta |
 |---|---|---:|
-| Full SFT / no QK-Restore | ScreenSpot-Pro | -14.9 |
+| Full SFT / no QK-Restore | OSWorld-G (51,28 % → 36,38 %, run `full_oswg_08b_wave1_fullft`) | -14.9 |
 | Toolbar carving / in pass 1 | 200-screen subset (66,0 % → 58,5 %) | -7.5 |
 | Frozen / dual head | OSWorld-G (59,6 % → 58,1 %, +8 / -15) | -1.5 |
 
 Explications : le SFT complet sans QK-Restore casse la géométrie d'attention de DeltaNet et les clés JSON ; recadrer agressivement dès la passe 1 détruit le contexte global ; la tête double gelée dégrade les prédictions sans dégel vision-vers-tête.
+
+---
+
+## 7 bis. Planche 5 : poids et latence mesurée (en complément du tweet 2)
+
+**Fichier validé** : `design/benchmark-options/serif-plate-5@2x.png`
+**Source HTML** : `design/benchmark-options/plates-serif.html?p=5` (annexe A.2, fonction `plate5`)
+
+### Textes
+
+- Sur-titre : `Holo-3.1-0.8B, footprint and measured latency`
+- Titre : `1.6 GB. Cents per 1,000 clicks.`
+- Titres de panneaux (Geist 500, 15 px, y = 290) : `Mean latency per click, 1 pass` (x = 96) et `Weights in memory (bf16)` (x = 900). Filet vertical `#E4E7EC` à x = 850 entre les deux.
+- Source : `Latency: V3-Super 0.8B checkpoint, 1 pass, one GPU; cost estimated at $0.45 per GPU-hour. The 63.57% setup runs several passes and is slower. Weights: parameters x 2 bytes, activations excluded.`
+
+### Panneau gauche : latence moyenne par clic (x = 96 à 780, échelle 0 à 1 200 ms, toutes les barres en bleu car ce sont toutes les nôtres)
+
+Source : rapports Drive `holo-optimise-runs/hcard_<benchmark>_v3_super_1pass/report.json`, bloc `efficiency`. Le coût du rapport est calculé sur la **latence moyenne** x 0,45 $ par heure GPU : il faut donc afficher la moyenne, jamais la médiane, à côté du coût.
+
+| Benchmark | n | Précision (%) | Latence moyenne (ms) | Latence médiane (ms) | Coût / 1 000 clics |
+|---|---:|---:|---:|---:|---:|
+| WebClick | 1 634 | 80.8 | 213 | 219 | 0,027 $ |
+| OSWorld-G | 470 | 56.8 | 309 | 340 | 0,039 $ |
+| GroundUI-1K | 999 | 83.3 | 422 | 237 | 0,053 $ |
+| ScreenSpot-v2 | 1 272 | 91.2 | 503 | 509 | 0,063 $ |
+| ScreenSpot-Pro 4K | 1 581 | 52.4 | 1 138 | 676 | 0,142 $ |
+
+Sous chaque barre : nom du benchmark, puis `80.8% · $0.027 / 1k`.
+
+### Panneau droit : poids en mémoire (x = 900 à 1504, échelle 0 à 150 Go)
+
+| Modèle | 2e ligne | Poids bf16 | Logo |
+|---|---|---:|---|
+| Ours | 0.8B | 1.6 GB (barre bleue) | marque bleue |
+| Holo3.1-4B | 5x | 8 GB | `hcompany.svg` |
+| Holo2-8B | 10x | 16 GB | `hcompany.svg` |
+| GTA1-32B | 40x | 64 GB | `salesforce-color.svg` |
+| Holo1.5-72B | 90x | 144 GB | `hcompany.svg` |
+
+Poids = nombre de paramètres x 2 octets (bf16), activations et cache exclus.
+
+### Pièges corrigés par rapport à la première proposition de cette planche
+
+- Ne pas mélanger moyenne et médiane (la proposition affichait 676 ms, une médiane, avec 0,142 $, un coût calculé sur la moyenne de 1 138 ms).
+- OSWorld-G vaut 56,8 % pour ce checkpoint chronométré. Le 58,3 % vient d'un autre modèle (V4-Jedi), mesuré à 1 336 ms de moyenne sur une autre machine.
+- Pas de titre « 213 ms » : c'est le meilleur cas (WebClick, pages web simples). Sur ScreenSpot-Pro 4K, c'est 1,1 s.
+- Ces latences sont celles d'une seule passe, pas de la configuration à 63,57 % qui en fait plusieurs.
+- Ne pas écrire « 1.8x fewer passes » ni « 5x speedup » : aucun rapport ne le mesure.
+- Mesure locale sur Mac M5 (MPS, 20 écrans, `latency_08b_m5_mps_pareto.json`) : environ 2 à 4,4 s par clic selon la résolution. À citer seulement si on parle explicitement du Mac.
 
 ---
 
@@ -344,7 +393,7 @@ Retour de Paul après toutes ces options : « trop de texte » et « couleurs et
 
 ## 11. Checklist avant livraison
 
-- [ ] 4 PNG en 3200 x 1800, fond blanc pur.
+- [ ] 5 PNG en 3200 x 1800, fond blanc pur.
 - [ ] Aucun violet, aucun noir de fond, aucun emoji, aucun pointillé, aucun encadré.
 - [ ] Une seule couleur d'accent (`#1E3FD8`) pour notre modèle.
 - [ ] Titre d'une ligne en Newsreader, reste en Geist.
@@ -415,7 +464,7 @@ Toutes les captures viennent du split officiel ScreenSpot-Pro (`full_sspro_08b_b
 ## 15. Où sont les fichiers
 
 - Dépôt local : `/Users/paul/Downloads/Holo-optimise`, branche `design/benchmark-options`.
-- Planches validées : `design/benchmark-options/min-serif@2x.png`, `serif-plate-2@2x.png`, `serif-plate-3@2x.png`, `serif-plate-4@2x.png`.
+- Planches validées : `design/benchmark-options/min-serif@2x.png`, `serif-plate-2@2x.png`, `serif-plate-3@2x.png`, `serif-plate-4@2x.png`, `serif-plate-5@2x.png`.
 - Sources HTML : `design/benchmark-options/plate1-min.html` et `plates-serif.html`.
 - Logos : `design/benchmark-options/logos/`.
 - Drive : `Mon Drive/Livrables/Twitter/2026-12-07-holo-planche-1-serif/` à `2026-12-07-holo-planche-4-serif/` (chaque dossier contient la planche et le texte de son tweet).
@@ -520,7 +569,7 @@ Promise.all(["400 20px Geist", "500 20px Geist", "600 20px Geist", "400 20px 'Ge
 </html>
 ```
 
-### A.2 `design/benchmark-options/plates-serif.html` (Planches 2 à 4, ouvrir avec `?p=2`, `?p=3` ou `?p=4`)
+### A.2 `design/benchmark-options/plates-serif.html` (Planches 2 à 5, ouvrir avec `?p=2` à `?p=5`)
 
 ```html
 <!doctype html>
@@ -671,7 +720,7 @@ function plate4() {
   const fx = 1180;
   txt(fx, 300, "What failed", { ff: SERIF, fs: 30 });
   const FAIL = [
-    ["Full SFT", "no QK-Restore", "ScreenSpot-Pro", -14.9],
+    ["Full SFT", "no QK-Restore", "OSWorld-G", -14.9],
     ["Toolbar carving", "in pass 1", "200-screen subset", -7.5],
     ["Frozen", "dual head", "OSWorld-G", -1.5],
   ];
@@ -688,9 +737,54 @@ function plate4() {
   footer("Steps measured on ScreenSpot-Pro (n = 1,581), strict 5-fold unseen-app OOF. Holo3.1-4B as reported by H Company. Ablation deltas in points, on the benchmark named.");
 }
 
+
+// =====================================================================
+// Plate 5. Footprint and measured latency of the 0.8B (1 pass).
+// Source: Drive holo-optimise-runs/hcard_*_v3_super_1pass/report.json, block "efficiency"
+// (latency_mean_ms, est_cost_per_1k_actions_usd = mean latency x $0.45 per GPU-hour).
+// Weights: parameters x 2 bytes (bf16), activations excluded.
+// =====================================================================
+function plate5() {
+  header("Holo-3.1-0.8B, footprint and measured latency", "1.6 GB. Cents per 1,000 clicks.");
+  const base = 726, top = 330;
+
+  // Left: mean latency per click, one pass.
+  const LAT = [ // [benchmark, accuracy %, mean ms, $ per 1k]
+    ["WebClick", 80.8, 213, 0.027], ["OSWorld-G", 56.8, 309, 0.039], ["GroundUI-1K", 83.3, 422, 0.053],
+    ["ScreenSpot-v2", 91.2, 503, 0.063], ["ScreenSpot-Pro 4K", 52.4, 1138, 0.142],
+  ];
+  txt(96, 290, "Mean latency per click, 1 pass", { fs: 15, fw: 500 });
+  const lx0 = 96, lx1 = 780, lslot = (lx1 - lx0) / LAT.length, lmax = 1200, lh = (v) => (v / lmax) * (base - top), lbw = 44;
+  LAT.forEach(([name, acc, ms, usd], i) => {
+    const x = lx0 + lslot * (i + 0.5), bh = lh(ms);
+    rect({ x: x - lbw / 2, y: base - bh, width: lbw, height: bh, fill: OURS });
+    txt(x, base - bh - 12, ms.toLocaleString("en-US") + " ms", { fs: 14, fw: 600, fill: OURS, anchor: "middle" });
+    txt(x, base + 34, name, { fs: 13, anchor: "middle" });
+    txt(x, base + 54, acc.toFixed(1) + "% · $" + usd.toFixed(3) + " / 1k", { fs: 12, fill: MUTE, anchor: "middle" });
+  });
+
+  // Right: weights in memory, bf16.
+  const MEM = [ // [label, sub, GB, logo, ours]
+    ["Ours", "0.8B", 1.6, "ours", true], ["Holo3.1-4B", "5x", 8, "hcompany.svg"], ["Holo2-8B", "10x", 16, "hcompany.svg"],
+    ["GTA1-32B", "40x", 64, "salesforce-color.svg"], ["Holo1.5-72B", "90x", 144, "hcompany.svg"],
+  ];
+  txt(900, 290, "Weights in memory (bf16)", { fs: 15, fw: 500 });
+  node("line", { x1: 850, x2: 850, y1: 270, y2: base + 90, stroke: "#E4E7EC" });
+  const rx0 = 900, rx1 = 1504, rslot = (rx1 - rx0) / MEM.length, rmax = 150, rh = (v) => (v / rmax) * (base - top), rbw = 44;
+  MEM.forEach(([name, sub, gb, file, ours], i) => {
+    const x = rx0 + rslot * (i + 0.5), bh = Math.max(rh(gb), 2);
+    rect({ x: x - rbw / 2, y: base - bh, width: rbw, height: bh, fill: ours ? OURS : BAR });
+    txt(x, base - bh - 12, (Number.isInteger(gb) ? gb : gb.toFixed(1)) + " GB", { fs: ours ? 17 : 13, fw: ours ? 600 : 400, fill: ours ? OURS : MUTE, anchor: "middle" });
+    logo(x, base + 28, file);
+    txt(x, base + 64, name, { fs: 13, fw: ours ? 600 : 400, fill: ours ? OURS : INK, anchor: "middle" });
+    txt(x, base + 83, sub, { fs: 12, fill: ours ? OURS : MUTE, anchor: "middle" });
+  });
+  footer("Latency: V3-Super 0.8B checkpoint, 1 pass, one GPU; cost estimated at $0.45 per GPU-hour. The 63.57% setup runs several passes and is slower. Weights: parameters x 2 bytes, activations excluded.");
+}
+
 const p = new URLSearchParams(location.search).get("p") || "2";
 Promise.all(["400 20px Geist", "500 20px Geist", "600 20px Geist", "400 20px Newsreader"].map((f) => document.fonts.load(f)))
-  .then(() => ({ 2: plate2, 3: plate3, 4: plate4 })[p]());
+  .then(() => ({ 2: plate2, 3: plate3, 4: plate4, 5: plate5 })[p]());
 </script>
 </body>
 </html>
