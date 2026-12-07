@@ -24,4 +24,17 @@ if [ -f "$DRIVE/holo-optimise.tar.gz" ]; then
 fi
 cd "$REPO"
 
+# Smart A100-80GB / A100-40GB Colab profile: ~35K balanced Mega-Corpus + 4K Super-Teacher denoising
+# + live Holo4-27B OPD + 1500+500 Multi-Step Self-Zoom RLVR -> completes end-to-end in ~7-9h on 1x A100!
+export SHOWUI_N="${SHOWUI_N:-4000}"
+export OS_ATLAS_LINUX_N="${OS_ATLAS_LINUX_N:-3000}"
+export OS_ATLAS_MACOS_N="${OS_ATLAS_MACOS_N:-3000}"
+export WAVE_UI_N="${WAVE_UI_N:-2500}"
+export JEDI_PER_SUBSET="${JEDI_PER_SUBSET:-3000}"
+export UGROUND_N="${UGROUND_N:-6000}"
+export AGENTNET_N="${AGENTNET_N:-4000}"
+export TEACHER_SUBSET="${TEACHER_SUBSET:-4000}"
+export GRPO_R1_STEPS="${GRPO_R1_STEPS:-1500}"
+export GRPO_R2_STEPS="${GRPO_R2_STEPS:-500}"
+
 exec bash "$REPO/scripts/run_h100_v5_ultra.sh"
