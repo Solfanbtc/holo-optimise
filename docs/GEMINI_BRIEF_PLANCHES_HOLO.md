@@ -433,7 +433,7 @@ Comptes vérifiés sur X le 7 décembre 2026. Laurent Sifre a quitté H pour Mic
 
 ## 13. Vidéo démo : 6 clips 4K réels (Base 0.8B contre notre 0.8B)
 
-Toutes les captures viennent du split officiel ScreenSpot-Pro (`full_sspro_08b_baseline` contre `full_sspro_v2opd27_qk75_zc`). La vidéo actuelle : `site/exports/v1_frontier/demo_base_vs_ours_08b.mp4` (1080p, 3,38 Mo), script `analysis/render_demo_video.py`. Si la vidéo est refaite, appliquer la même DA (fond blanc, Newsreader + Geist, base en gris, nous en `#1E3FD8`).
+Toutes les captures viennent du split officiel ScreenSpot-Pro (`full_sspro_08b_baseline` contre `full_sspro_v2opd27_qk75_zc`). La vidéo actuelle : `site/exports/v1_frontier/demo_base_vs_ours_08b.mp4` (1080p, 38,7 s, 2,78 Mo), script `analysis/render_demo_video.py`, déjà dans la DA serif bleu : fond blanc, titres Newsreader, texte Geist, base en gris, nous en `#1E3FD8`, ratés en rouge `#B5402A` comme la Planche 4. Déroulé : intro, 6 clips, la Planche 1 dont les barres montent, puis un écran final de trois chiffres. Polices dans `design/benchmark-options/fonts/` (OFL).
 
 | # | App | ID | Instruction exacte | Image (relative au dépôt) | Erreur base 0.8B | Erreur notre 0.8B |
 |---:|---|---|---|---|---:|---:|

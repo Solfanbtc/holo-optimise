@@ -23,7 +23,7 @@ Lien unique public (poids `1.6 Go` + Model Card + `proof/verify_scores.py` + Col
 ---
 
 ### Étape 1 — Tweet 1 (Accroche + Vidéo démo 4K)
-- **Média à joindre** : `01_demo_base_vs_ours_08b.mp4` (`3.38 Mo`, 1080p 30 fps)
+- **Média à joindre** : `01_demo_base_vs_ours_08b.mp4` (`2.78 Mo`, 1080p 30 fps, mise en forme serif bleu)
 - **Texte à copier-coller** (`243 chars` · `check-tweet PASS`, `p_human = 0.805`) :
 
 ```text
