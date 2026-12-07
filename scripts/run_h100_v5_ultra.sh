@@ -306,29 +306,27 @@ eval_and_copy() {
   fi
 }
 
-# 1. ScreenSpot-Pro FULL (1,581): 1-pass + fast_adaptive(Dual-Head + RTO) + full ZC(Dual-Head + RTO)
+# 1. ScreenSpot-Pro FULL (1,581): 1-pass + fast_adaptive + full ZC (with resize_to_origin trained natively in V5-ULTRA!)
 eval_and_copy "v5_ultra_sspro1581_1pass" \
   --split screenspot_pro --allow-test --mode baseline --soft-digit --batch-size 8
-eval_and_copy "v5_ultra_sspro1581_fast_adaptive_dh_rto" \
+eval_and_copy "v5_ultra_sspro1581_fast_adaptive_rto" \
   --split screenspot_pro --allow-test --mode fast_adaptive \
-  --soft-digit --deltanet-roll --dual-head "$DUAL_HEAD_DIR/dual_head.pt" --resize-to-origin --batch-size 4
-eval_and_copy "v5_ultra_sspro1581_zc_dh_rto" \
+  --soft-digit --deltanet-roll --resize-to-origin --batch-size 4
+eval_and_copy "v5_ultra_sspro1581_zc_rto" \
   --split screenspot_pro --allow-test --mode zoom_consistency \
-  --soft-digit --deltanet-roll --dual-head "$DUAL_HEAD_DIR/dual_head.pt" --resize-to-origin --batch-size 4
+  --soft-digit --deltanet-roll --resize-to-origin --batch-size 4
 
-# 2. OSWorld-G FULL (470): 1-pass + fast_adaptive(Dual-Head + RTO)
+# 2. OSWorld-G FULL (470): 1-pass + fast_adaptive (clean verified recipe, no Dual-Head override!)
 eval_and_copy "v5_ultra_oswg470_1pass" \
   --split osworld_g --allow-test --mode baseline --soft-digit --batch-size 8
-eval_and_copy "v5_ultra_oswg470_fast_adaptive_dh_rto" \
+eval_and_copy "v5_ultra_oswg470_fast_adaptive" \
   --split osworld_g --allow-test --mode fast_adaptive \
-  --soft-digit --deltanet-roll --dual-head "$DUAL_HEAD_DIR/dual_head.pt" --resize-to-origin --batch-size 4
+  --soft-digit --deltanet-roll --batch-size 4
 
 # 3. ScreenSpot-v2 FULL (1,272) + GroundUI-1K (999) + WebClick (1,634) + Showdown (548)
-for sp in screenspot_v2 groundui_1k webclick showdown; do
-  if [ -f "$REPO/data/splits/test/${sp}.jsonl" ]; then
-    eval_and_copy "v5_ultra_${sp}_1pass" \
-      --split "$sp" --allow-test --mode baseline --soft-digit --batch-size 8
-  fi
+for sp in screenspot_v2_full groundui_1k webclick showdown; do
+  eval_and_copy "v5_ultra_${sp}_1pass" \
+    --split "$sp" --allow-test --mode baseline --soft-digit --batch-size 8 || true
 done
 
 # ------------------------------------------------------------------
