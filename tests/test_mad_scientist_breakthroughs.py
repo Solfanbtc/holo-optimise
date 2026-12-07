@@ -511,7 +511,7 @@ def test_dual_4k_arbiter_expert_augmentation():
     }
     names, fams, preds = build_4k_augmented_experts(ref_rows, base_preds, h27_map, {})
     assert "holo4_27b_4k" in names and "holo4_27b_4k_p2" in names
-    assert fams["holo4_27b_4k"] == "qwen35_4k"
+    assert fams["holo4_27b_4k"] == "qwen35"
     # Base holo4_27b zc got boosted cleanly by the 1:1 4K Ring-Verifier p_yes (0.50 -> 0.635)!
     assert preds["holo4_27b"]["s1"]["zoom_consistency"] > 0.60
     assert preds["holo4_27b"]["s1"]["has_ring_holo27"] == 1.0
