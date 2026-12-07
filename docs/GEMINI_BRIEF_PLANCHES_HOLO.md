@@ -279,52 +279,40 @@ Explications : le SFT complet sans QK-Restore casse la géométrie d'attention d
 
 ---
 
-## 7 bis. Planche 5 : poids et latence mesurée (en complément du tweet 2)
+## 7 bis. Planche 5 : même vitesse que la base, plus de bonnes réponses (en complément du tweet 2)
 
 **Fichier validé** : `design/benchmark-options/serif-plate-5@2x.png`
 **Source HTML** : `design/benchmark-options/plates-serif.html?p=5` (annexe A.2, fonction `plate5`)
 
+Règle de Paul : on compare **toujours au modèle de base** (Holo3.1-0.8B d'origine), jamais seulement à nous-mêmes.
+
 ### Textes
 
-- Sur-titre : `Holo-3.1-0.8B, footprint and measured latency`
-- Titre : `1.6 GB. Cents per 1,000 clicks.`
-- Titres de panneaux (Geist 500, 15 px, y = 290) : `Mean latency per click, 1 pass` (x = 96) et `Weights in memory (bf16)` (x = 900). Filet vertical `#E4E7EC` à x = 850 entre les deux.
-- Source : `Latency: V3-Super 0.8B checkpoint, 1 pass, one GPU; cost estimated at $0.45 per GPU-hour. The 63.57% setup runs several passes and is slower. Weights: parameters x 2 bytes, activations excluded.`
+- Sur-titre : `Base 0.8B vs ours 0.8B, same 1.6 GB, 1 pass`
+- Titre : `Same speed, more right answers.`
+- Légende en haut à droite, comme la Planche 2 : `Base 0.8B` (gris `#E9EDF5`) et `Ours 0.8B` (bleu).
+- Titres de panneaux (Geist 500, 15 px, y = 290) : `Accuracy, %` (x = 96) et `Mean latency per click, ms` (x = 900). Filet vertical `#E4E7EC` à x = 850 entre les deux.
+- Source : `Ours: post-trained Holo3.1-0.8B, same architecture and weights size. Both run with the same harness, batch of 4, one pass, one GPU. The 63.57% ScreenSpot-Pro setup adds passes and is slower.`
 
-### Panneau gauche : latence moyenne par clic (x = 96 à 780, échelle 0 à 1 200 ms, toutes les barres en bleu car ce sont toutes les nôtres)
+### Données (six rapports appariés, même harnais `eval_fast:baseline(bs=4)`, une passe, même GPU)
 
-Source : rapports Drive `holo-optimise-runs/hcard_<benchmark>_v3_super_1pass/report.json`, bloc `efficiency`. Le coût du rapport est calculé sur la **latence moyenne** x 0,45 $ par heure GPU : il faut donc afficher la moyenne, jamais la médiane, à côté du coût.
+Source : Drive `holo-optimise-runs/<run>/report.json`. Base = `*_base08b_1pass`, nous = `*_ultra_v2_qk75_1pass`. Latence = `efficiency.latency_mean_ms`.
 
-| Benchmark | n | Précision (%) | Latence moyenne (ms) | Latence médiane (ms) | Coût / 1 000 clics |
-|---|---:|---:|---:|---:|---:|
-| WebClick | 1 634 | 80.8 | 213 | 219 | 0,027 $ |
-| OSWorld-G | 470 | 56.8 | 309 | 340 | 0,039 $ |
-| GroundUI-1K | 999 | 83.3 | 422 | 237 | 0,053 $ |
-| ScreenSpot-v2 | 1 272 | 91.2 | 503 | 509 | 0,063 $ |
-| ScreenSpot-Pro 4K | 1 581 | 52.4 | 1 138 | 676 | 0,142 $ |
+| Benchmark | Écrans | Précision base | Précision nous | Écart | Latence base | Latence nous | Écart |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ScreenSpot-Pro (200 écrans, seed 42) | 200 | 55.50 | 59.50 | +4.0 pts | 1 562 ms | 1 571 ms | +0.6 % |
+| OSWorld-G | 470 | 50.64 | 56.38 | +5.7 pts | 518 ms | 516 ms | -0.4 % |
+| ScreenSpot-v2 (split `dev_confirm`) | 379 | 88.92 | 91.29 | +2.4 pts | 768 ms | 773 ms | +0.7 % |
 
-Sous chaque barre : nom du benchmark, puis `80.8% · $0.027 / 1k`.
+Mise en forme : paires de barres comme la Planche 2 (base gris, nous bleu, 40 px, écart 6 px). Gauche échelle 0 à 100 %, droite échelle 0 à 1 700 ms. Sous chaque paire : nom du benchmark, écart (bleu à gauche, gris à droite car il n'y a pas de gain), nombre d'écrans.
 
-### Panneau droit : poids en mémoire (x = 900 à 1504, échelle 0 à 150 Go)
+### Pourquoi il n'y a pas de « gain de vitesse »
 
-| Modèle | 2e ligne | Poids bf16 | Logo |
-|---|---|---:|---|
-| Ours | 0.8B | 1.6 GB (barre bleue) | marque bleue |
-| Holo3.1-4B | 5x | 8 GB | `hcompany.svg` |
-| Holo2-8B | 10x | 16 GB | `hcompany.svg` |
-| GTA1-32B | 40x | 64 GB | `salesforce-color.svg` |
-| Holo1.5-72B | 90x | 144 GB | `hcompany.svg` |
-
-Poids = nombre de paramètres x 2 octets (bf16), activations et cache exclus.
-
-### Pièges corrigés par rapport à la première proposition de cette planche
-
-- Ne pas mélanger moyenne et médiane (la proposition affichait 676 ms, une médiane, avec 0,142 $, un coût calculé sur la moyenne de 1 138 ms).
-- OSWorld-G vaut 56,8 % pour ce checkpoint chronométré. Le 58,3 % vient d'un autre modèle (V4-Jedi), mesuré à 1 336 ms de moyenne sur une autre machine.
-- Pas de titre « 213 ms » : c'est le meilleur cas (WebClick, pages web simples). Sur ScreenSpot-Pro 4K, c'est 1,1 s.
-- Ces latences sont celles d'une seule passe, pas de la configuration à 63,57 % qui en fait plusieurs.
-- Ne pas écrire « 1.8x fewer passes » ni « 5x speedup » : aucun rapport ne le mesure.
-- Mesure locale sur Mac M5 (MPS, 20 écrans, `latency_08b_m5_mps_pareto.json`) : environ 2 à 4,4 s par clic selon la résolution. À citer seulement si on parle explicitement du Mac.
+- Notre 0.8B a la même architecture, la même taille et le même nombre de tokens en entrée et en sortie que la base : une passe prend le même temps.
+- Les rapports où nous semblons 3 à 4 fois plus rapides comparent des tailles de lot différentes (base mesurée à 1 ou 4 écrans à la fois, nous à 8 ou 12). C'est un artefact de mesure. Exemple OSWorld-G : base 1 383 ms (un écran à la fois) ou 518 ms (lot de 4), nous 132 ms (lot de 12).
+- Ne jamais écrire « 4x faster », « 5x speedup » ou « 1.8x fewer passes ».
+- La configuration à 63,57 % sur ScreenSpot-Pro fait plusieurs passes : elle est **plus lente** que la base. Le gain est en précision, pas en vitesse.
+- Ancienne version de cette planche (rejetée) : latences de nos seuls runs et poids face aux modèles 72B, sans la base. Ne pas la refaire.
 
 ---
 
@@ -739,47 +727,42 @@ function plate4() {
 
 
 // =====================================================================
-// Plate 5. Footprint and measured latency of the 0.8B (1 pass).
-// Source: Drive holo-optimise-runs/hcard_*_v3_super_1pass/report.json, block "efficiency"
-// (latency_mean_ms, est_cost_per_1k_actions_usd = mean latency x $0.45 per GPU-hour).
-// Weights: parameters x 2 bytes (bf16), activations excluded.
+// Plate 5. Base 0.8B vs ours 0.8B at equal compute: accuracy and latency.
+// Source: Drive holo-optimise-runs/{full_oswg,devconfirm,sspro200_seed42}_{base08b,ultra_v2_qk75}_1pass/report.json
+// All six runs: eval_fast:baseline(bs=4), 1 pass, same GPU. Latency = efficiency.latency_mean_ms.
 // =====================================================================
 function plate5() {
-  header("Holo-3.1-0.8B, footprint and measured latency", "1.6 GB. Cents per 1,000 clicks.");
-  const base = 726, top = 330;
-
-  // Left: mean latency per click, one pass.
-  const LAT = [ // [benchmark, accuracy %, mean ms, $ per 1k]
-    ["WebClick", 80.8, 213, 0.027], ["OSWorld-G", 56.8, 309, 0.039], ["GroundUI-1K", 83.3, 422, 0.053],
-    ["ScreenSpot-v2", 91.2, 503, 0.063], ["ScreenSpot-Pro 4K", 52.4, 1138, 0.142],
+  header("Base 0.8B vs ours 0.8B, same 1.6 GB, 1 pass", "Same speed, more right answers.");
+  swatch(1290, 104, BAR, "Base 0.8B");
+  swatch(1412, 104, OURS, "Ours 0.8B");
+  // [benchmark, n, base %, ours %, base ms, ours ms]
+  const PAIRS = [
+    ["ScreenSpot-Pro", "200 screens", 55.50, 59.50, 1562, 1571],
+    ["OSWorld-G", "470 screens", 50.64, 56.38, 518, 516],
+    ["ScreenSpot-v2", "379 screens", 88.92, 91.29, 768, 773],
   ];
-  txt(96, 290, "Mean latency per click, 1 pass", { fs: 15, fw: 500 });
-  const lx0 = 96, lx1 = 780, lslot = (lx1 - lx0) / LAT.length, lmax = 1200, lh = (v) => (v / lmax) * (base - top), lbw = 44;
-  LAT.forEach(([name, acc, ms, usd], i) => {
-    const x = lx0 + lslot * (i + 0.5), bh = lh(ms);
-    rect({ x: x - lbw / 2, y: base - bh, width: lbw, height: bh, fill: OURS });
-    txt(x, base - bh - 12, ms.toLocaleString("en-US") + " ms", { fs: 14, fw: 600, fill: OURS, anchor: "middle" });
-    txt(x, base + 34, name, { fs: 13, anchor: "middle" });
-    txt(x, base + 54, acc.toFixed(1) + "% · $" + usd.toFixed(3) + " / 1k", { fs: 12, fill: MUTE, anchor: "middle" });
-  });
-
-  // Right: weights in memory, bf16.
-  const MEM = [ // [label, sub, GB, logo, ours]
-    ["Ours", "0.8B", 1.6, "ours", true], ["Holo3.1-4B", "5x", 8, "hcompany.svg"], ["Holo2-8B", "10x", 16, "hcompany.svg"],
-    ["GTA1-32B", "40x", 64, "salesforce-color.svg"], ["Holo1.5-72B", "90x", 144, "hcompany.svg"],
-  ];
-  txt(900, 290, "Weights in memory (bf16)", { fs: 15, fw: 500 });
+  const base = 726, top = 330, bw = 40, gap = 6;
+  function pairs(x0, x1, max, val, fmt, delta, title) {
+    txt(x0, 290, title, { fs: 15, fw: 500 });
+    const slot = (x1 - x0) / PAIRS.length, h = (v) => (v / max) * (base - top);
+    PAIRS.forEach((r, i) => {
+      const [b, o] = val(r), cx = x0 + slot * (i + 0.5), xb = cx - gap / 2 - bw, xo = cx + gap / 2;
+      rect({ x: xb, y: base - h(b), width: bw, height: h(b), fill: BAR });
+      rect({ x: xo, y: base - h(o), width: bw, height: h(o), fill: OURS });
+      txt(xb + bw / 2, base - h(b) - 10, fmt(b), { fs: 12, fill: MUTE, anchor: "middle" });
+      txt(xo + bw / 2, base - h(o) - 10, fmt(o), { fs: 12.5, fw: 600, fill: OURS, anchor: "middle" });
+      txt(cx, base + 34, r[0], { fs: 13, anchor: "middle" });
+      const [d, strong] = delta(b, o);
+      txt(cx, base + 58, d, { fs: 17, fw: 600, fill: strong ? OURS : MUTE, anchor: "middle" });
+      txt(cx, base + 80, r[1], { fs: 11.5, fill: MUTE, anchor: "middle" });
+    });
+  }
+  pairs(96, 780, 100, (r) => [r[2], r[3]], (v) => v.toFixed(1),
+    (b, o) => ["+" + (o - b).toFixed(1) + " pts", true], "Accuracy, %");
   node("line", { x1: 850, x2: 850, y1: 270, y2: base + 90, stroke: "#E4E7EC" });
-  const rx0 = 900, rx1 = 1504, rslot = (rx1 - rx0) / MEM.length, rmax = 150, rh = (v) => (v / rmax) * (base - top), rbw = 44;
-  MEM.forEach(([name, sub, gb, file, ours], i) => {
-    const x = rx0 + rslot * (i + 0.5), bh = Math.max(rh(gb), 2);
-    rect({ x: x - rbw / 2, y: base - bh, width: rbw, height: bh, fill: ours ? OURS : BAR });
-    txt(x, base - bh - 12, (Number.isInteger(gb) ? gb : gb.toFixed(1)) + " GB", { fs: ours ? 17 : 13, fw: ours ? 600 : 400, fill: ours ? OURS : MUTE, anchor: "middle" });
-    logo(x, base + 28, file);
-    txt(x, base + 64, name, { fs: 13, fw: ours ? 600 : 400, fill: ours ? OURS : INK, anchor: "middle" });
-    txt(x, base + 83, sub, { fs: 12, fill: ours ? OURS : MUTE, anchor: "middle" });
-  });
-  footer("Latency: V3-Super 0.8B checkpoint, 1 pass, one GPU; cost estimated at $0.45 per GPU-hour. The 63.57% setup runs several passes and is slower. Weights: parameters x 2 bytes, activations excluded.");
+  pairs(900, 1504, 1700, (r) => [r[4], r[5]], (v) => v.toLocaleString("en-US"),
+    (b, o) => [(o >= b ? "+" : "") + ((o - b) / b * 100).toFixed(1) + "%", false], "Mean latency per click, ms");
+  footer("Ours: post-trained Holo3.1-0.8B, same architecture and weights size. Both run with the same harness, batch of 4, one pass, one GPU. The 63.57% ScreenSpot-Pro setup adds passes and is slower.");
 }
 
 const p = new URLSearchParams(location.search).get("p") || "2";
