@@ -10,7 +10,7 @@ Document autonome destiné à Claude pour produire les visuels finaux (planches 
 - **Sujet** : optimisation d'un tout petit modèle GUI grounding open-weights de **H Company** (`Hcompany/Holo-3.1-0.8B`, `< 1B` paramètres, `~1.6 Go` en bf16) + cascade cross-famille autour de `Holo4-27B`.
 - **Objectif de communication** :
   1. Publier un **point d'étape v1** solide sur X / LinkedIn dès maintenant (avant le gros run `V5-ULTRA` 60K sur A100/H100).
-  2. **Mettre en valeur H Company (`@hcompany_ai`, `@laurentsifre`) sans rien solliciter** : montrer à quel point `Holo-3.1-0.8B` et `Holo4-27B` sont légers, hackables et impressionnants.
+  2. **Mettre en valeur H Company (`@hcompany_ai` et l'équipe Holo, voir la Reply 7) sans rien solliciter** : montrer à quel point `Holo-3.1-0.8B` et `Holo4-27B` sont légers, hackables et impressionnants.
   3. **Angle thèse + pédagogie** : montrer qu'un harnais bien pensé + du post-training chirurgical rendent des modèles `< 1B` ultra-compétitifs sur des machines modestes (Mac M5 / laptop), ouvrant la voie à une **commoditisation des harnais** pour les agents GUI locaux.
   4. **Transparence scientifique absolue** : afficher les ablations négatives réelles et indiquer explicitement les volets **pas encore optimisés** (`Showdown`, `OSWorld` multi-step live VM, gros run 60K RLVR).
 
@@ -193,10 +193,12 @@ Toutes les captures proviennent du split officiel `ScreenSpot-Pro` (`full_sspro_
   > Breaking down the gains: CAD jumps +22.2 pts (38.3% to 60.5%), Scientific +13.8 pts, and tiny targets +14.9 pts, with 234 wins vs only 32 regressions (7.3x ratio). In our misses, GatedDeltaNet dropped 23 pts in the top 12% bar until QK-Restore 75% fixed it.
 - **Tweet 4 (`258 chars`, attacher Planche 3)** :
   > Also tested cross-family routing (HoloCascade): pairing Holo4-27B native 4K (74.1%, Qwen3.5) with Qwen3-VL models (KV-Ground-8B, Indeed-UI-32B, GUI-Owl-32B) via a strict unseen-app 5-fold arbiter hits 85.71% (1355/1581) on ScreenSpot-Pro, tying GAMA-Cascade.
-- **Tweet 5 (`274 chars`, attacher Planche 4 ou texte seul)** :
-  > Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel cc @laurentsifre
+- **Tweet 5 (`258 chars`, attacher Planche 4 ou texte seul)** :
+  > Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel.
 - **Reply 6 (lien uniquement, posté juste sous le Tweet 5)** :
   > Code, raw benchmark logs, and v2 V5-ULTRA pipeline: https://github.com/Solfanbtc/holo-optimise
+- **Reply 7 (`237 chars`, remerciements et tags, sous la Reply 6)** :
+  > Built on open weights from the Holo team: thank you @tonywu_71 @BelvezeJules @M_L_Richter @antonio_loison @EmrickSini. And @plcedoz @hparams @AxelMoyal, who led Holo3.1 post-training, and @laurentsifre, who started Holo. cc @GautierCloix
 
 ---
 

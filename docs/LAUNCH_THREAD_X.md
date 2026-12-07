@@ -32,12 +32,23 @@ Also tested cross-family routing (HoloCascade): pairing Holo4-27B native 4K (74.
 
 ---
 
-## Tweet 5 (`274 chars` | `p_human = 0.633` PASS)
+## Tweet 5 (`258 chars` | `p_human = 0.633` PASS)
 > No attachment (clean close, honest gaps + gentle nod to H Company with zero ask)
 
-Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel cc @laurentsifre
+Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel.
 
 ---
 
 ## Reply 6 (Post immediately under Tweet 5 — links only, keeps main thread reach intact)
 Code, raw benchmark logs, and v2 V5-ULTRA pipeline: https://github.com/Solfanbtc/holo-optimise
+
+---
+
+## Reply 7 (`237 chars`, post under Reply 6: credits and tags, kept out of the main tweets to save their character budget)
+Built on open weights from the Holo team: thank you @tonywu_71 @BelvezeJules @M_L_Richter @antonio_loison @EmrickSini. And @plcedoz @hparams @AxelMoyal, who led Holo3.1 post-training, and @laurentsifre, who started Holo. cc @GautierCloix
+
+Tags checked on X on 2026-12-07 (bio or context):
+- H Company, Holo researchers: `@tonywu_71` (Tony Wu), `@BelvezeJules` (Jules Belveze), `@M_L_Richter` (Mats Richter), `@antonio_loison` (António Loison), `@EmrickSini` (Emrick Sinitambirivoutin).
+- Holo3.1 post-training, now at Remanence: `@plcedoz` (Pierre-Louis Cedoz), `@hparams` (Hamza Benchekroun), `@AxelMoyal` (Axel Moyal).
+- `@laurentsifre`: H co-founder, now at Microsoft AI. `@GautierCloix`: H Company CEO.
+- Do not tag `@charlesakantor` (ex-CEO) next to `@GautierCloix`. Send the thread link by DM to `@emmanuelleff` (H Company Head of Communications) instead of tagging.

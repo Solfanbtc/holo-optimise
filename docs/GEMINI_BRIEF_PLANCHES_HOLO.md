@@ -32,7 +32,7 @@ Dernière mise à jour : 7 décembre 2026. Dépôt : `https://github.com/Solfanb
   2. **HoloCascade** (Holo4-27B de H Company + spécialistes Qwen3-VL, arbitre entraîné sur des applications jamais vues) atteint **85,71 %** : **ex-aequo #1 mondial**.
 - **Objectif de communication** :
   - Publier un point d'étape v1 sur X (thread de 5 tweets + 1 réponse avec le lien GitHub), une planche par tweet.
-  - Mettre en valeur H Company (`@hcompany_ai`, `@laurentsifre`) sans rien leur demander : montrer à quel point leurs modèles sont légers et « hackables ».
+  - Mettre en valeur H Company (`@hcompany_ai` et l'équipe Holo, voir la réponse 7 du thread) sans rien leur demander : montrer à quel point leurs modèles sont légers et « hackables ».
   - Transparence scientifique : montrer les échecs (ablations négatives) et ce qui n'est pas encore optimisé.
 
 ---
@@ -418,11 +418,16 @@ Contrôle automatique : `5/5 PASS` (check-tweet v5, `voice_gate_v5 == 1.0`, `p_h
 **Tweet 4** (258 caractères, joindre la Planche 3)
 > Also tested cross-family routing (HoloCascade): pairing Holo4-27B native 4K (74.1%, Qwen3.5) with Qwen3-VL models (KV-Ground-8B, Indeed-UI-32B, GUI-Owl-32B) via a strict unseen-app 5-fold arbiter hits 85.71% (1355/1581) on ScreenSpot-Pro, tying GAMA-Cascade.
 
-**Tweet 5** (274 caractères, joindre la Planche 4)
-> Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel cc @laurentsifre
+**Tweet 5** (258 caractères, joindre la Planche 4)
+> Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Showdown, live OSWorld VMs, and a 60K RLVR pass (lining up A100/H100 next). Still early, but @hcompany_ai really nailed how lightweight and hackable Holo-3.1-0.8B and Holo4-27B feel.
 
 **Réponse 6** (lien seul, sous le tweet 5)
 > Code, raw benchmark logs, and v2 V5-ULTRA pipeline: https://github.com/Solfanbtc/holo-optimise
+
+**Réponse 7** (237 caractères, sous la réponse 6 : remerciements et tags, hors des tweets principaux pour ne pas manger leurs caractères)
+> Built on open weights from the Holo team: thank you @tonywu_71 @BelvezeJules @M_L_Richter @antonio_loison @EmrickSini. And @plcedoz @hparams @AxelMoyal, who led Holo3.1 post-training, and @laurentsifre, who started Holo. cc @GautierCloix
+
+Comptes vérifiés sur X le 7 décembre 2026. Laurent Sifre a quitté H pour Microsoft AI ; Cedoz, Benchekroun et Moyal ont quitté H pour fonder Remanence. Ne pas taguer `@charlesakantor` (ex-CEO) à côté de `@GautierCloix`. Envoyer le lien du thread en message privé à `@emmanuelleff` (communication de H) plutôt que de la taguer.
 
 ---
 
