@@ -4,10 +4,10 @@
 
 ---
 
-## Tweet 1 (`255 chars` | `p_human = 0.734` PASS)
+## Tweet 1 (`243 chars` | `p_human = 0.805` PASS)
 > Joindre : `01_demo_base_vs_ours_08b.mp4` (vidéo démo 1080p split-screen 4K + Benchmark Race Finale)
 
-I just pushed @hcompany_ai Holo-3.1-0.8B from 50.8% to 63.57% (1005/1581) on ScreenSpot-Pro and 51.3% to 62.55% on OSWorld-G, taking #1 worldwide <=1B and beating 72B VLMs. Sharing v1 with a side-by-side 4K demo while pushing closer to Holo3.1-4B (66.5%).
+Spent ~$150 on GPUs and a few nights on my Mac M5 trying to see how far a 0.8B model can actually go on 4K UIs. @hcompany_ai Holo-3.1-0.8B went from 50.8% to 63.57% on ScreenSpot-Pro (#1 <=1B, ahead of every 72B model) and 62.55% on OSWorld-G.
 
 ---
 
@@ -55,5 +55,8 @@ Upfront on what is NOT optimized yet: Icons (41.6%) still lag Text (77.2%), Show
 
 ## Réponse 8 (à poster immédiatement sous le Tweet 7 — liens seuls pour préserver le reach)
 
-Repo, zero-dependency 1,581-screen verifier (`python3 proof/verify_scores.py`), and free Colab T4 demo on your own screenshot:
+Code, 1,581-screen verifier (`python3 proof/verify_scores.py`) & free Colab T4 demo:
 https://github.com/Solfanbtc/holo-optimise
+
+Fine-tuned 0.8B weights (1.6 GB bf16, Apache-2.0):
+https://huggingface.co/Solfanbtc/Holo-3.1-0.8B-v1

@@ -2,7 +2,11 @@
 
 Pushing H Company's tiny **`Holo-3.1-0.8B`** (`< 1B` parameters, `~1.6 GB` in bf16) and **`Holo4-27B`** on high-resolution 4K GUI grounding through disciplined harness engineering, surgical post-training, and strict zero-leakage evaluation.
 
-> **A quick note on intent.** I am not an academic researcher — I am an independent builder testing how far sub-1B open-weights GUI models can go on modest hardware (including an Apple M5 laptop) when you treat evaluation, error analysis, and inference harnesses seriously. Every number below can be audited directly from raw `(pred_x, pred_y)` coordinates in [`proof/`](proof/) in under a second, every failed idea is listed alongside what worked, and everything I have not yet optimized is explicitly marked.
+> **A quick note on intent.** I am not an academic researcher — I am an independent builder testing how far sub-1B open-weights GUI models can go on modest hardware (including an Apple M5 laptop and ~$150 of rented A100/H100 compute) when you treat evaluation, error analysis, and inference harnesses seriously. Every number below can be audited directly from raw `(pred_x, pred_y)` coordinates in [`proof/`](proof/) in under a second, every failed idea is listed alongside what worked, and everything I have not yet optimized is explicitly marked.
+
+- **Fine-tuned 0.8B weights (`1.6 GB` bf16, Apache-2.0)**: [`Solfanbtc/Holo-3.1-0.8B-v1`](https://huggingface.co/Solfanbtc/Holo-3.1-0.8B-v1)
+- **Zero-dependency 1,581-screen verifier**: `python3 proof/verify_scores.py`
+- **Free Colab T4 1-click demo**: [`notebooks/try_holo_harness_colab.ipynb`](notebooks/try_holo_harness_colab.ipynb)
 
 ---
 
