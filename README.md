@@ -85,8 +85,8 @@ print(res.to_osworld_pyautogui())  # -> pyautogui.click(1420, 88)
 4. **Cross-Family `HoloCascade` (`85.71%`, Tied `#1` Worldwide)**
    - Pairing `Hcompany/Holo4-27B` native 4K (`74.07%`, Qwen3.5) with Qwen3-VL specialists (`Indeed-UI-32B`, `KV-Ground-8B`, `GUI-Owl-32B`) under strict 5-fold unseen-app OOF exploits orthogonal cross-family errors (`+2.98 pts` over single-model `#1` 32B, `p = 6.72e-34`; every domain `> 82%`, Office `92.7%`).
 
-### Rejected experiments (NOT included in our final model)
-To avoid any ambiguity: none of the negative numbers below are regressions in our shipped model (`63.57%`, `+234 wins / -32 regressions`). They are ideas we tested during development and explicitly **discarded** because they hurt accuracy:
+### Rejected experiments (NOT included in my final model)
+To avoid any ambiguity: none of the negative numbers below are regressions in my shipped model (`63.57%`, `+234 wins / -32 regressions`). They are ideas I tested during development and explicitly **discarded** because they hurt accuracy:
 - **Naive full SFT (without `QK-Restore`)**: **`-14.9 pts`** (rejected — destroys GatedDeltaNet attention geometry and breaks structured coordinate keys; motivated `QK-Restore 75%`).
 - **Pass-1 Toolbar Carving (`sspro200`)**: **`-7.5 pts`** (`66.0% -> 58.5%`, rejected — aggressive pass-1 cropping destroys global screen context).
 - **Frozen-Backbone Dual-Head Override (`OSWorld-G`)**: **`-1.49 pts`** (`59.57% -> 58.09%`, `+8 / -15`, rejected — keeping the vision backbone frozen degrades grounding overrides).
@@ -112,7 +112,7 @@ Why a `< 1B` model matters in practice for local workflows and commoditized harn
 To be completely upfront about current gaps:
 - **Icons (`41.56%`) still trail Text (`77.18%`)**, and **Creative (`54.84%`)** / **`OSWorld-G` (`62.55%` vs. `4B 73.1%`)** still have clear headroom.
 - **`Showdown`** and **multi-step live `OSWorld` VMs** have not been optimized yet.
-- Our v2 training pipeline (`V5-ULTRA` in `scripts/run_h100_v5_ultra.sh` & `scripts/run_colab_v5_ultra.sh`, 123 unit tests passing) is ready to run on dedicated A100/H100 compute: 60K zero-leakage icon-balanced corpus (`Jedi + UGround + AgentNet VM`) + cross-family consensus denoising + native **2-step Self-Zoom RLVR (`RLOO-GRPO`)** targeting `Holo3.1-4B` parity.
+- My v2 training pipeline (`V5-ULTRA` in `scripts/run_h100_v5_ultra.sh` & `scripts/run_colab_v5_ultra.sh`, 123 unit tests passing) is ready to run on dedicated A100/H100 compute: 60K zero-leakage icon-balanced corpus (`Jedi + UGround + AgentNet VM`) + cross-family consensus denoising + native **2-step Self-Zoom RLVR (`RLOO-GRPO`)** targeting `Holo3.1-4B` parity.
 
 ---
 
