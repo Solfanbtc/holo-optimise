@@ -85,10 +85,25 @@ print(res.to_osworld_pyautogui())  # -> pyautogui.click(1420, 88)
 4. **Cross-Family `HoloCascade` (`85.71%`, Tied `#1` Worldwide)**
    - Pairing `Hcompany/Holo4-27B` native 4K (`74.07%`, Qwen3.5) with Qwen3-VL specialists (`Indeed-UI-32B`, `KV-Ground-8B`, `GUI-Owl-32B`) under strict 5-fold unseen-app OOF exploits orthogonal cross-family errors (`+2.98 pts` over single-model `#1` 32B, `p = 6.72e-34`; every domain `> 82%`, Office `92.7%`).
 
-### What failed (honest negative ablations)
-- **Naive full SFT (without `QK-Restore`)**: **`-14.9 pts`** — destroys GatedDeltaNet attention geometry and breaks structured coordinate keys.
-- **Pass-1 Toolbar Carving (`sspro200`)**: **`-7.5 pts`** (`66.0% -> 58.5%`) — aggressive pass-1 cropping destroys global screen context.
-- **Frozen-Backbone Dual-Head Override (`OSWorld-G`)**: **`-1.49 pts`** (`59.57% -> 58.09%`, `+8 wins / -15 losses`) — keeping the vision backbone frozen degrades grounding overrides; must unfreeze vision-to-head layers.
+### Rejected experiments (NOT included in our final model)
+To avoid any ambiguity: none of the negative numbers below are regressions in our shipped model (`63.57%`, `+234 wins / -32 regressions`). They are ideas we tested during development and explicitly **discarded** because they hurt accuracy:
+- **Naive full SFT (without `QK-Restore`)**: **`-14.9 pts`** (rejected — destroys GatedDeltaNet attention geometry and breaks structured coordinate keys; motivated `QK-Restore 75%`).
+- **Pass-1 Toolbar Carving (`sspro200`)**: **`-7.5 pts`** (`66.0% -> 58.5%`, rejected — aggressive pass-1 cropping destroys global screen context).
+- **Frozen-Backbone Dual-Head Override (`OSWorld-G`)**: **`-1.49 pts`** (`59.57% -> 58.09%`, `+8 / -15`, rejected — keeping the vision backbone frozen degrades grounding overrides).
+
+---
+
+## 4b. Speed, Memory Footprint & Cost per 1,000 Clicks (Measured)
+
+Why a `< 1B` model matters in practice for local workflows and commoditized harnesses:
+- **Memory footprint**: **`~1.6 GB`** in bf16 (`0.8B`) — **`5x` smaller** than `Holo3.1-4B` (`~8 GB`), **`40x` smaller** than `32B` models (`~64 GB`), and **`90x` smaller** than the `72B` models it outperforms (`~144 GB`, requiring 2x 80GB GPUs). Runs locally on an Apple Silicon laptop or free Colab T4.
+- **Measured 1-pass latency & cost** (batched `eval_fast`, `$0.45/h` GPU baseline):
+  - `WebClick` (`80.8%`): **`213 ms` / click** (`$0.027` per 1,000 actions — ~`37,000` clicks per `$1`)
+  - `GroundUI-1K` (`83.3%`): **`237 ms` median** (`$0.053` per 1,000 actions)
+  - `OSWorld-G` (`58.3%` 1-pass): **`309 ms` mean** (`$0.039` per 1,000 actions — ~`25,800` clicks per `$1`)
+  - `ScreenSpot-v2` (`91.2%`): **`503 ms` mean** (`$0.063` per 1,000 actions)
+  - `ScreenSpot-Pro 4K`: **`676 ms` median** 1-pass (`~132 ms` on A100), **`2.13 s` median** multi-pass zoom (`$0.37` per 1,000 4K clicks)
+- **Harness speed levers**: `Fast-Adaptive Zoom` averages **`2.4–2.5` passes** (`1.8x` fewer passes than 4-quadrant zoom at `4.29` passes while gaining `+3.8 pts` on OSWorld-G), `Soft-Digit` adds **`0 ms`** overhead, and native NVIDIA `flash-linear-attention` + `causal-conv1d` kernels accelerate GatedDeltaNet up to **`~5x`** over fallback PyTorch SDPA.
 
 ---
 
