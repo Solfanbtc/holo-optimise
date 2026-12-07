@@ -9,7 +9,8 @@ Uses 100% REAL 4K ScreenSpot-Pro screenshots and EXACT recorded predictions from
 Features:
   - Smooth 0.25s crossfade transitions between every scene
   - Precision corner target-lock brackets + drop-shadowed 3.5x magnified loupe
-  - Animated Benchmark Race Finale showing Ours 0.8B overtaking 72B VLMs & HuzzleWorld-1B to #1 <=1B!
+  - Finale: Plate 1 (serif, official lab logos) with growing bars, rendered by headless Chrome
+  - Same "serif bleu" system as the benchmark plates (Newsreader + Geist, ink, one blue accent)
   - Streams raw RGB frames directly into `ffmpeg` stdin (zero temp disk bloat).
 """
 
@@ -35,60 +36,52 @@ W, H = 1920, 1080
 FPS = 30
 XFADE_FRAMES = 8  # 0.27s smooth crossfade
 
-# Editorial dark-slate studio palette (zero purple/violet)
-BG = (14, 16, 20)
-PANEL_BG = (21, 24, 30)
-CARD_BG = (27, 31, 39)
-BORDER = (52, 59, 72)
-INK = (246, 244, 239)
-MUTED = (154, 163, 178)
-TERRA = (218, 86, 42)
-TEAL = (24, 152, 152)
-GREEN = (36, 178, 114)
-RED = (224, 72, 72)
-AMBER = (220, 154, 42)
+# "Serif bleu" plate system (design/benchmark-options), scaled x1.2 from the 1600x900 plates.
+BG = (255, 255, 255)
+INK = (17, 19, 24)
+MUTE = (138, 143, 152)
+FAINT = (179, 183, 190)
+LINE = (228, 231, 236)
+OURS = (30, 63, 216)
+MISS = (181, 64, 42)
+BASE_CUR = (150, 155, 165)
+SHADOW = (236, 238, 242)
+M = 115  # outer margin (96 px on the plates)
+
+FONT_DIR = REPO / "design" / "benchmark-options" / "fonts"
+PLATE1_HTML = REPO / "design" / "benchmark-options" / "plate1-min.html"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 CLIPS: list[tuple[str, str, str]] = [
-    ("photoshop_windows_21",    "ADOBE PHOTOSHOP",  "Creative · 2560x1440 · Tiny Icon"),
-    ("autocad_windows_12",      "AUTOCAD",          "CAD (+22.2 pts) · 3840x1080"),
-    ("vscode_macos_17",         "VS CODE",          "Dev (+13.0 pts) · 2560x1664 · Top-Bar Icon"),
-    ("davinci_macos_43",        "DAVINCI RESOLVE",  "Creative · 3456x2234 · Tiny Icon"),
-    ("blender_windows_50",      "BLENDER 3D",       "3D Creative · 2560x1440"),
-    ("android_studio_macos_59", "ANDROID STUDIO",   "Dev · 3840x2160 4K · Top-Bar Icon"),
+    ("photoshop_windows_21",    "Adobe Photoshop",  "Creative, 2560 x 1440, tiny icon"),
+    ("autocad_windows_12",      "AutoCAD",          "CAD, 3840 x 1080"),
+    ("vscode_macos_17",         "VS Code",          "Development, 2560 x 1664, top-bar icon"),
+    ("davinci_macos_43",        "DaVinci Resolve",  "Creative, 3456 x 2234, tiny icon"),
+    ("blender_windows_50",      "Blender",          "3D, 2560 x 1440"),
+    ("android_studio_macos_59", "Android Studio",   "Development, 3840 x 2160, top-bar icon"),
 ]
 
 
-def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = (
-        [
-            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-            "/System/Library/Fonts/Helvetica.ttc",
-            "/Library/Fonts/Arial Bold.ttf",
-        ]
-        if bold
-        else [
-            "/System/Library/Fonts/Supplemental/Arial.ttf",
-            "/System/Library/Fonts/Helvetica.ttc",
-            "/Library/Fonts/Arial.ttf",
-        ]
-    )
-    for fp in candidates:
-        if Path(fp).exists():
-            try:
-                return ImageFont.truetype(fp, size=size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+def _font(family: str, size: int, weight: int = 400) -> ImageFont.FreeTypeFont:
+    """Geist or Newsreader variable font at a given weight (Newsreader opsz follows size, like CSS)."""
+    if family == "serif":
+        f = ImageFont.truetype(str(FONT_DIR / "Newsreader-VariableFont.ttf"), size=size)
+        f.set_variation_by_axes([weight, min(72, max(6, size))])
+    else:
+        f = ImageFont.truetype(str(FONT_DIR / "Geist-VariableFont_wght.ttf"), size=size)
+        f.set_variation_by_axes([weight])
+    return f
 
 
-F_H1 = _font(48, bold=True)
-F_H2 = _font(30, bold=True)
-F_H3 = _font(24, bold=True)
-F_BODY = _font(21, bold=False)
-F_MED = _font(19, bold=True)
-F_SM = _font(16, bold=False)
-F_SM_B = _font(16, bold=True)
-F_XS = _font(14, bold=True)
+F_TITLE = _font("serif", 70)
+F_CLIP_TITLE = _font("serif", 52)
+F_EYEBROW = _font("sans", 20, 500)
+F_LABEL = _font("sans", 20, 500)
+F_LABEL_B = _font("sans", 20, 600)
+F_RESULT = _font("sans", 26, 600)
+F_BODY = _font("sans", 24, 400)
+F_SMALL = _font("sans", 16, 500)
+F_FOOT = _font("sans", 14, 400)
 
 
 def _ease_out_cubic(t: float) -> float:
@@ -144,7 +137,7 @@ def _draw_cursor(draw: ImageDraw.ImageDraw, x: float, y: float, color: tuple[int
         (x + 10, y + 17),
         (x + 19, y + 17),
     ]
-    draw.polygon(pts, fill=color, outline=(10, 12, 16))
+    draw.polygon(pts, fill=color, outline=(255, 255, 255), width=2)
 
 
 def _draw_corner_brackets(
@@ -170,214 +163,97 @@ def _draw_corner_brackets(
     draw.line([(x2 - a, y2), (x2, y2), (x2, y2 - a)], fill=color, width=width)
 
 
-def _draw_dashed_line(
-    draw: ImageDraw.ImageDraw,
-    p0: tuple[float, float],
-    p1: tuple[float, float],
-    color: tuple[int, int, int],
-    width: int = 3,
-    dash: int = 10,
-) -> None:
-    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-    dist = math.hypot(dx, dy)
-    if dist < 1.0:
-        return
-    steps = int(dist // (dash * 2))
-    for i in range(steps + 1):
-        t0 = min(1.0, (i * 2 * dash) / dist)
-        t1 = min(1.0, ((i * 2 + 1) * dash) / dist)
-        draw.line(
-            [(p0[0] + dx * t0, p0[1] + dy * t0), (p0[0] + dx * t1, p0[1] + dy * t1)],
-            fill=color,
-            width=width,
-        )
+def _text_w(draw: ImageDraw.ImageDraw, s: str, font: ImageFont.FreeTypeFont) -> float:
+    return draw.textlength(s, font=font)
 
 
-def _draw_pill(
-    draw: ImageDraw.ImageDraw,
-    x: int,
-    y: int,
-    text: str,
-    bg: tuple[int, int, int],
-    fg: tuple[int, int, int] = INK,
-    font=F_MED,
-    pad_x: int = 16,
-    pad_y: int = 8,
-) -> int:
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.rounded_rectangle([x, y, x + tw + 2 * pad_x, y + th + 2 * pad_y], radius=10, fill=bg)
-    draw.text((x + pad_x, y + pad_y - 2), text, fill=fg, font=font)
-    return tw + 2 * pad_x
+def _swatch(draw: ImageDraw.ImageDraw, x: int, y: int, fill: tuple[int, int, int], label: str, fg=INK) -> int:
+    """Legend square + label on a text baseline y, as on the plates. Returns the width used."""
+    draw.rectangle([x, y - 14, x + 14, y], fill=fill)
+    draw.text((x + 24, y), label, fill=fg, font=F_LABEL, anchor="ls")
+    return 24 + int(_text_w(draw, label, F_LABEL))
+
+
+def _footer(draw: ImageDraw.ImageDraw, s: str) -> None:
+    draw.text((M, 1022), s, fill=FAINT, font=F_FOOT, anchor="ls")
 
 
 def render_intro_frame(t_norm: float, stats: dict[str, Any]) -> Image.Image:
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 6], fill=TERRA)
-
-    badge = "REAL 4K SCREENSPOT-PRO EVALUATIONS  ·  #1 WORLDWIDE <= 1B" if stats["is_no1_1b"] else "REAL 4K SCREENSPOT-PRO EVALUATIONS"
-    _draw_pill(d, 120, 235, badge, CARD_BG, TEAL, font=F_SM_B)
-    d.text((120, 305), "H Company Holo-3.1-0.8B", fill=INK, font=_font(68, bold=True))
-    d.text(
-        (120, 396),
-        f"Untrained Base ({stats['base_08b']:.1f}%)   vs.   Ours ({stats['ours_08b']:.2f}%)",
-        fill=TERRA,
-        font=_font(44, bold=True),
-    )
-    d.text(
-        (120, 488),
-        "Same <1B model running locally — side-by-side on 6 real 4K desktop apps:\n"
-        "Photoshop  ·  AutoCAD  ·  VS Code  ·  DaVinci Resolve  ·  Blender  ·  Android Studio",
-        fill=MUTED,
-        font=_font(26, bold=False),
-        spacing=12,
-    )
-    bar_w = int((W - 240) * _ease_out_cubic(t_norm))
-    d.rounded_rectangle([120, 678, W - 120, 686], radius=4, fill=CARD_BG)
-    if bar_w > 6:
-        d.rounded_rectangle([120, 678, 120 + bar_w, 686], radius=4, fill=TERRA)
+    d.text((M, 300), "ScreenSpot-Pro, six real 4K desktop apps", fill=MUTE, font=F_EYEBROW, anchor="ls")
+    d.text((M, 400), "Same 0.8B, before and after.", fill=INK, font=_font("serif", 96), anchor="ls")
+    x = M
+    for txt_, col, f in (
+        (f"Base Holo3.1-0.8B  {stats['base_08b']:.2f}%", MUTE, _font("sans", 32, 500)),
+        ("     ", MUTE, _font("sans", 32, 500)),
+        (f"Ours  {stats['ours_08b']:.2f}%", OURS, _font("sans", 32, 600)),
+    ):
+        d.text((x, 480), txt_, fill=col, font=f, anchor="ls")
+        x += int(_text_w(d, txt_, f))
+    d.text((M, 540), "Photoshop, AutoCAD, VS Code, DaVinci Resolve, Blender, Android Studio",
+           fill=MUTE, font=F_BODY, anchor="ls")
+    d.line([(M, 620), (W - M, 620)], fill=LINE, width=2)
+    bar_w = int((W - 2 * M) * _ease_out_cubic(t_norm))
+    if bar_w > 2:
+        d.line([(M, 620), (M + bar_w, 620)], fill=OURS, width=2)
+    _footer(d, "Real ScreenSpot-Pro screenshots and recorded model predictions. Base: 1 pass. Ours: post-trained 0.8B with a zoom harness.")
     return im
 
 
-def render_race_frame(t_sec: float, stats: dict[str, Any]) -> Image.Image:
-    """Animated Benchmark Race Finale: watch Ours 0.8B overtake 72B VLMs & HuzzleWorld-1B to #1 <=1B!"""
-    im = Image.new("RGB", (W, H), BG)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 6], fill=TERRA)
+def render_race_frames() -> list[Image.Image]:
+    """Plate 1 (serif, with lab logos) with bars growing, rendered by headless Chrome at 1920x1080."""
+    import tempfile
 
-    _draw_pill(d, 110, 48, "OFFICIAL SCREENSPOT-PRO LEADERBOARD  (n = 1,581 4K PRO SCREENS)", CARD_BG, TEAL, font=F_SM_B)
-    d.text((110, 102), "Pure 0.8B Overtakes 72B Frontier VLMs & Takes #1 Worldwide <=1B", fill=INK, font=_font(44, bold=True))
-
-    rows = [
-        ("Holo3.1-4B (H Co. · 5x size)",      66.50, (70, 82, 98),   "H",  False, True),
-        ("Ours: Holo-3.1-0.8B (Pure 0.8B!)", stats["ours_08b"], TERRA, "◎", True,  False),
-        ("HuzzleWorld-1B (prev #1 <=1B)",    63.50, (92, 102, 118), "HZ", False, False),
-        ("Holo1.5-72B (H Co. · 90x size)",   63.25, (92, 102, 118), "H",  False, False),
-        ("UI-Venus-72B (Ant · 90x size)",    61.86, (44, 110, 198), "A",  False, False),
-        ("UI-TARS-1.5 (ByteDance)",          61.61, (22, 130, 152), "BD", False, False),
-        ("Holo3.1-0.8B (H Co. official)",    54.30, (124, 112, 104),"H",  False, False),
-        ("Qwen2.5-VL-72B (Alibaba · 90x)",   53.32, (196, 102, 36), "Q",  False, False),
-        ("Holo3.1-0.8B Base (same harness)", 50.79, (124, 112, 104),"H",  False, False),
-        ("UI-TARS-72B (ByteDance · 90x)",    38.14, (22, 130, 152), "BD", False, False),
-        ("GPT-5 minimal (OpenAI)",           18.53, (22, 148, 112), "OA", False, False),
-        ("Claude Computer Use (Anthropic)",  17.10, (198, 108, 76), "AN", False, False),
-    ]
-
-    bar_x0 = 560
-    bar_max_w = 1040
-    scale_max = 75.0
-    y_start = 186
-    row_h = 66
-
-    # Subtle vertical reference grid
-    for tick in (20, 40, 60):
-        tx = bar_x0 + int(bar_max_w * (tick / scale_max))
-        d.line([(tx, y_start - 10), (tx, y_start + len(rows) * row_h - 14)], fill=(34, 39, 48), width=2)
-        d.text((tx - 16, y_start + len(rows) * row_h - 6), f"{tick}%", fill=MUTED, font=F_SM)
-
-    # Dashed target marker at HuzzleWorld-1B (63.50%)
-    hz_x = bar_x0 + int(bar_max_w * (63.50 / scale_max))
-    _draw_dashed_line(d, (hz_x, y_start - 8), (hz_x, y_start + len(rows) * row_h - 14), AMBER, width=2, dash=8)
-
-    for idx, (label, target_val, col, mono, is_ours, is_4b) in enumerate(rows):
-        ry = y_start + idx * row_h
-        # Ours animates slightly dramatically (0.2s -> 2.75s) so viewer sees it surge past 72B & HuzzleWorld!
-        if is_ours:
-            prog = _ease_out_cubic((t_sec - 0.15) / 2.65)
-        else:
-            prog = _ease_out_cubic((t_sec - 0.05 - idx * 0.04) / 1.45)
-        cur_val = target_val * prog
-        bw = max(4, int(bar_max_w * (cur_val / scale_max)))
-
-        # Logo pill (draw crisp vector crosshair for Ours instead of a unicode glyph)
-        d.rounded_rectangle([110, ry + 8, 148, ry + 46], radius=8, fill=col)
-        if is_ours:
-            cx_i, cy_i = 129, ry + 27
-            d.ellipse([cx_i - 9, cy_i - 9, cx_i + 9, cy_i + 9], outline=INK, width=2)
-            d.ellipse([cx_i - 3, cy_i - 3, cx_i + 3, cy_i + 3], fill=INK)
-            d.line([(cx_i - 13, cy_i), (cx_i - 6, cy_i)], fill=INK, width=2)
-            d.line([(cx_i + 6, cy_i), (cx_i + 13, cy_i)], fill=INK, width=2)
-            d.line([(cx_i, cy_i - 13), (cx_i, cy_i - 6)], fill=INK, width=2)
-            d.line([(cx_i, cy_i + 6), (cx_i, cy_i + 13)], fill=INK, width=2)
-        else:
-            d.text((122 if len(mono) == 1 else 116, ry + 16), mono, fill=INK, font=F_SM_B)
-
-        # Model name
-        d.text((166, ry + 15), label, fill=TERRA if is_ours else (INK if is_4b else (210, 216, 226)), font=F_MED if is_ours else F_BODY)
-
-        # Bar track + animated fill
-        d.rounded_rectangle([bar_x0, ry + 10, bar_x0 + bar_max_w, ry + 46], radius=8, fill=PANEL_BG)
-        bar_col = TERRA if is_ours else ((62, 74, 92) if is_4b else (78, 86, 100))
-        d.rounded_rectangle([bar_x0, ry + 10, bar_x0 + bw, ry + 46], radius=8, fill=bar_col)
-        if is_ours:
-            d.rounded_rectangle([bar_x0, ry + 10, bar_x0 + bw, ry + 46], radius=8, outline=(255, 178, 142), width=2)
-
-        # Live counter text
-        val_txt = f"{cur_val:.2f}%" if is_ours else f"{cur_val:.1f}%"
-        d.text((bar_x0 + bw + 14, ry + 14), val_txt, fill=TERRA if is_ours else INK, font=F_MED if is_ours else F_BODY)
-
-        # Pop-in #1 <=1B badge once Ours crosses 63.50%
-        if is_ours and cur_val >= 63.50 and t_sec >= 2.65:
-            _draw_pill(d, bar_x0 + bw + 116, ry + 8, "#1 WORLDWIDE <= 1B", GREEN, (10, 22, 16), font=F_SM_B, pad_x=14, pad_y=8)
-
-    d.text(
-        (110, H - 56),
-        f"Strict 5-fold unseen-app GroupKFold OOF (n = 1,581)  ·  Within {66.50 - stats['ours_08b']:.1f} pts of 5x larger Holo3.1-4B (66.5%)  ·  Zero data leakage",
-        fill=MUTED,
-        font=F_SM,
-    )
-    return im
+    frames: list[Image.Image] = []
+    n = 40
+    with tempfile.TemporaryDirectory() as tmp:
+        for k in range(n + 1):
+            t = k / n
+            out = Path(tmp) / f"race_{k:03d}.png"
+            subprocess.run(
+                [CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1.2",
+                 "--window-size=1600,900", "--virtual-time-budget=8000", f"--screenshot={out}",
+                 f"file://{PLATE1_HTML}?v=serif&t={t:.4f}"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            with Image.open(out) as fr:
+                frames.append(fr.convert("RGB").resize((W, H), Image.Resampling.LANCZOS))
+    return frames
 
 
 def render_outro_frame(stats: dict[str, Any]) -> Image.Image:
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 6], fill=TEAL)
-    _draw_pill(d, 120, 140, "VERIFIED ON FULL SCREENSPOT-PRO (n = 1,581) & OSWORLD-G (n = 470)", CARD_BG, TEAL, font=F_SM_B)
-    d.text((120, 206), "One <1B Model. Frontier Results.", fill=INK, font=_font(60, bold=True))
+    d.text((M, 125), "ScreenSpot-Pro (n = 1,581) and OSWorld-G (n = 470)", fill=MUTE, font=F_EYEBROW, anchor="ls")
+    d.text((M, 202), "One 0.8B model. Frontier results.", fill=INK, font=F_TITLE, anchor="ls")
 
-    cards = [
-        (
-            "PURE 0.8B (#1 <= 1B)",
-            f"{stats['ours_08b']:.2f}%",
-            f"+{stats['ours_08b'] - stats['base_08b']:.1f} pts vs. Base (50.8%)",
-            f"Beats Holo1.5-72B & HuzzleWorld-1B · {stats['ratio']:.1f}x W/L",
-            TERRA,
-        ),
-        (
-            "CAD & OSWORLD-G",
-            "+22.2 pts",
-            "CAD: 38.3% -> 60.5%",
-            f"OSWorld-G (n=470): {stats['ours_oswg']:.2f}% · 76% gap to 4B",
-            GREEN,
-        ),
-        (
-            "HOLOCASCADE (OOF)",
-            f"{stats['hc_acc']:.2f}%",
-            f"{stats['hc_hits']:,} / 1,581 · Tied #1",
-            "Cross-family Qwen3.5 + Qwen3-VL (5-fold unseen apps)",
-            TEAL,
-        ),
+    cols = [
+        ("Pure 0.8B, #1 at 1B and below", f"{stats['ours_08b']:.2f}%",
+         f"+{stats['ours_08b'] - stats['base_08b']:.1f} pts vs base ({stats['base_08b']:.2f}%)",
+         f"{stats['wins']} screens fixed vs {stats['losses']} broken"),
+        ("CAD screens", "+22.2 pts", "CAD: 38.3% to 60.5%",
+         f"OSWorld-G (n = 470): {stats['ours_oswg']:.2f}%"),
+        ("HoloCascade, unseen apps", f"{stats['hc_acc']:.2f}%", f"{stats['hc_hits']:,} / 1,581, tied #1",
+         "Holo4-27B + Qwen3-VL specialists, 5-fold arbiter"),
     ]
-    cx = 120
-    for title, big, sub1, sub2, accent in cards:
-        cw, ch = 530, 316
-        d.rounded_rectangle([cx, 330, cx + cw, 330 + ch], radius=16, fill=CARD_BG, outline=BORDER, width=2)
-        d.rectangle([cx + 24, 330, cx + 150, 336], fill=accent)
-        d.text((cx + 28, 360), title, fill=MUTED, font=F_SM_B)
-        d.text((cx + 28, 404), big, fill=accent, font=_font(64, bold=True))
-        d.text((cx + 28, 502), sub1, fill=INK, font=F_H3)
-        d.text((cx + 28, 552), sub2, fill=MUTED, font=F_SM)
-        cx += cw + 45
+    big = _font("sans", 80, 600)
+    sub = _font("sans", 24, 500)
+    colw = (W - 2 * M) // 3
+    for i, (label, value, s1, s2) in enumerate(cols):
+        x = M + i * colw
+        if i:
+            d.line([(x - 30, 330), (x - 30, 600)], fill=LINE, width=1)
+        d.text((x, 370), label, fill=MUTE, font=F_LABEL, anchor="ls")
+        d.text((x, 470), value, fill=OURS, font=big, anchor="ls")
+        d.text((x, 530), s1, fill=INK, font=sub, anchor="ls")
+        d.text((x, 566), s2, fill=MUTE, font=_font("sans", 17, 400), anchor="ls")
 
-    d.text(
-        (120, 712),
-        "In progress (v2 · V5-ULTRA): 60K balanced icons + AgentNet VM trajectories + 2-step Self-Zoom RLVR -> closing to 4B.",
-        fill=AMBER,
-        font=_font(23, bold=True),
-    )
-    d.text((120, 768), "github.com/Solfanbtc/holo-optimise   ·   Built on H Company Holo-3.1-0.8B & Holo4-27B", fill=MUTED, font=F_BODY)
+    d.line([(M, 660), (W - M, 660)], fill=LINE, width=1)
+    d.text((M, 720), "Next (v2, V5-ULTRA): 60K balanced icons, AgentNet VM trajectories, 2-step self-zoom RLVR.",
+           fill=MUTE, font=F_BODY, anchor="ls")
+    d.text((M, 770), "github.com/Solfanbtc/holo-optimise", fill=INK, font=_font("sans", 24, 500), anchor="ls")
+    _footer(d, "Built on H Company Holo3.1-0.8B and Holo4-27B. Strict 5-fold unseen-app evaluation.")
     return im
 
 
@@ -393,8 +269,10 @@ def build_clip_assets(
     with Image.open(img_path) as raw_im:
         raw_rgb = raw_im.convert("RGB")
     sw, sh = raw_rgb.size
-    pw, ph = 910, 760
+    pw, ph = 825, 640
     fit_im, ox, oy, scale = _fit_screenshot(raw_rgb, pw, ph)
+    # Top-align under the panel label; the panel height becomes the fitted screenshot height.
+    oy, ph = 0, fit_im.size[1]
 
     x1, y1, x2, y2 = [float(v) for v in split_row["bbox"]]
     cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
@@ -448,47 +326,48 @@ def render_clip_frame(asset: dict[str, Any], t_sec: float, clip_idx: int, total_
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
 
-    # Top HUD bar
-    d.rectangle([0, 0, W, 118], fill=PANEL_BG)
-    d.line([(0, 118), (W, 118)], fill=BORDER, width=2)
-
-    pw_app = _draw_pill(d, 36, 22, f"{clip_idx + 1}/{total_clips}  {asset['app_title']}", TERRA, INK, font=F_MED)
-    d.text((36 + pw_app + 18, 30), asset["subtitle"], fill=MUTED, font=F_SM)
+    # Header: eyebrow, prompt as title, running score as the plate legend.
+    d.text((M, 78), f"{clip_idx + 1} / {total_clips}   {asset['app_title']}, {asset['subtitle']}",
+           fill=MUTE, font=F_EYEBROW, anchor="ls")
     instr_txt = asset["instruction"]
-    if len(instr_txt) > 74:
-        instr_txt = instr_txt[:71] + "..."
-    d.text((36, 72), f'Prompt: "{instr_txt}"', fill=INK, font=F_H3)
+    if len(instr_txt) > 60:
+        instr_txt = instr_txt[:57] + "..."
+    d.text((M, 146), f"\u201c{instr_txt}\u201d", fill=INK, font=F_CLIP_TITLE, anchor="ls")
 
     clicked = t_sec >= 2.05
     ours_score = clip_idx + (1 if clicked else 0)
-    base_score = 0
-    _draw_pill(d, W - 495, 32, f"BASE 0.8B: {base_score}/{total_clips}", (68, 28, 32), (255, 160, 160), font=F_MED)
-    _draw_pill(d, W - 255, 32, f"OURS 0.8B: {ours_score}/{total_clips}", (22, 68, 50), (140, 248, 196), font=F_MED)
+    lab_b, lab_o = f"Base  0 / {total_clips}", f"Ours  {ours_score} / {total_clips}"
+    wo = 24 + int(_text_w(d, lab_o, F_LABEL))
+    wb = 24 + int(_text_w(d, lab_b, F_LABEL))
+    _swatch(d, W - M - wo, 78, OURS, lab_o, fg=OURS)
+    _swatch(d, W - M - wo - 40 - wb, 78, (233, 237, 245), lab_b, fg=MUTE)
 
-    ly0 = 178
-    lx0, rx0 = 36, 974
+    ly0 = 226
     pw, ph = asset["pw"], asset["ph"]
+    lx0, rx0 = M, W - M - pw
 
-    d.text((lx0, 136), "BASE HOLO-3.1-0.8B  (Untrained · 1-Pass)", fill=(235, 130, 130), font=F_MED)
-    d.text((rx0, 136), "OURS HOLO-3.1-0.8B  (Harness + OPD + QK-Restore)", fill=(115, 228, 180), font=F_MED)
+    d.text((lx0, 206), "Base 0.8B, 1 pass", fill=INK, font=F_LABEL, anchor="ls")
+    d.text((rx0, 206), "Ours 0.8B, post-trained + zoom harness", fill=OURS, font=F_LABEL_B, anchor="ls")
 
+    fw, fh = asset["fit_im"].size
     for px0 in (lx0, rx0):
-        d.rounded_rectangle([px0 - 2, ly0 - 2, px0 + pw + 2, ly0 + ph + 2], radius=10, fill=(10, 12, 16), outline=BORDER, width=2)
-        im.paste(asset["fit_im"], (px0 + asset["ox"], ly0 + asset["oy"]))
+        sx, sy = px0 + asset["ox"], ly0 + asset["oy"]
+        d.rectangle([sx - 1, sy - 1, sx + fw, sy + fh], outline=LINE, width=1)
+        im.paste(asset["fit_im"], (sx, sy))
 
     to_panel = asset["to_panel"]
     x1, y1, x2, y2 = asset["bbox"]
     tcx, tcy = asset["target_c"]
 
-    pulse = 0.5 + 0.5 * math.sin(t_sec * 6.0)
-    gt_col = (55, int(195 + 50 * pulse), 130)
+    # Ground-truth target: white halo + ink outline, readable on light and dark UIs.
     for px0 in (lx0, rx0):
         gx1, gy1 = to_panel(x1, y1, px0, ly0)
         gx2, gy2 = to_panel(x2, y2, px0, ly0)
         pad = 4
-        d.rectangle([gx1 - pad, gy1 - pad, gx2 + pad, gy2 + pad], outline=gt_col, width=3)
+        d.rectangle([gx1 - pad - 2, gy1 - pad - 2, gx2 + pad + 2, gy2 + pad + 2], outline=(255, 255, 255), width=2)
+        d.rectangle([gx1 - pad, gy1 - pad, gx2 + pad, gy2 + pad], outline=INK, width=2)
 
-    # Right panel: Adaptive Zoom Window with crisp corner target-lock brackets
+    # Right panel: zoom window with corner brackets.
     if t_sec >= 0.80:
         zt = _ease_out_cubic((t_sec - 0.80) / 0.52)
         zx1, zy1, zx2, zy2 = asset["zoom_box"]
@@ -498,10 +377,14 @@ def render_clip_frame(asset: dict[str, Any], t_sec: float, clip_idx: int, total_
         czy2 = asset["sh"] + (zy2 - asset["sh"]) * zt
         pzx1, pzy1 = to_panel(czx1, czy1, rx0, ly0)
         pzx2, pzy2 = to_panel(czx2, czy2, rx0, ly0)
-        d.rectangle([pzx1, pzy1, pzx2, pzy2], outline=TEAL, width=2)
-        _draw_corner_brackets(d, pzx1, pzy1, pzx2, pzy2, GREEN if clicked else TEAL, arm=22, width=4)
+        d.rectangle([pzx1, pzy1, pzx2, pzy2], outline=OURS, width=2)
+        _draw_corner_brackets(d, pzx1, pzy1, pzx2, pzy2, OURS, arm=22, width=4)
         if zt > 0.7:
-            _draw_pill(d, int(pzx1) + 10, max(ly0 + 10, int(pzy1) + 10), "ADAPTIVE ZOOM 0.5x", TEAL, INK, font=F_XS, pad_x=10, pad_y=4)
+            lbl = "Zoom 0.5x"
+            tx, ty = int(pzx1) + 8, max(ly0 + 8, int(pzy1) + 8)
+            tw = int(_text_w(d, lbl, F_SMALL))
+            d.rectangle([tx, ty, tx + tw + 16, ty + 26], fill=(255, 255, 255))
+            d.text((tx + 8, ty + 19), lbl, fill=OURS, font=F_SMALL, anchor="ls")
 
     mt = _ease_out_cubic((t_sec - 1.00) / 1.00)
     start_l = (lx0 + pw * 0.5, ly0 + ph * 0.5)
@@ -515,28 +398,30 @@ def render_clip_frame(asset: dict[str, Any], t_sec: float, clip_idx: int, total_
     if clicked:
         it = min(1.0, (t_sec - 2.05) / 0.45)
         gt_lc = to_panel(tcx, tcy, lx0, ly0)
-        _draw_dashed_line(d, end_l, gt_lc, RED, width=3, dash=10)
-        r_ring = int(12 + 22 * _ease_out_cubic(it))
-        d.ellipse([end_l[0] - r_ring, end_l[1] - r_ring, end_l[0] + r_ring, end_l[1] + r_ring], outline=RED, width=3)
-        d.line([(end_l[0] - 11, end_l[1] - 11), (end_l[0] + 11, end_l[1] + 11)], fill=RED, width=4)
-        d.line([(end_l[0] - 11, end_l[1] + 11), (end_l[0] + 11, end_l[1] - 11)], fill=RED, width=4)
+        d.line([end_l, gt_lc], fill=MISS, width=2)
+        r_ring = int(12 + 18 * _ease_out_cubic(it))
+        d.ellipse([end_l[0] - r_ring, end_l[1] - r_ring, end_l[0] + r_ring, end_l[1] + r_ring], outline=MISS, width=3)
+        d.line([(end_l[0] - 9, end_l[1] - 9), (end_l[0] + 9, end_l[1] + 9)], fill=MISS, width=3)
+        d.line([(end_l[0] - 9, end_l[1] + 9), (end_l[0] + 9, end_l[1] - 9)], fill=MISS, width=3)
 
-        r_hit = int(10 + 26 * _ease_out_cubic(it))
-        d.ellipse([end_r[0] - r_hit, end_r[1] - r_hit, end_r[0] + r_hit, end_r[1] + r_hit], outline=GREEN, width=4)
-        d.ellipse([end_r[0] - 6, end_r[1] - 6, end_r[0] + 6, end_r[1] + 6], fill=GREEN, outline=INK, width=2)
+        r_hit = int(10 + 22 * _ease_out_cubic(it))
+        d.ellipse([end_r[0] - r_hit, end_r[1] - r_hit, end_r[0] + r_hit, end_r[1] + r_hit], outline=OURS, width=4)
+        d.ellipse([end_r[0] - 6, end_r[1] - 6, end_r[0] + 6, end_r[1] + 6], fill=OURS, outline=(255, 255, 255), width=2)
 
-    # Drop-shadowed 3.5x magnified loupe pop-up on RIGHT panel
+    # Magnified loupe on the right panel: white card, hairline border, soft shadow.
     if t_sec >= 1.48:
-        lsz = asset["loupe_size"]
+        # Shrink the loupe on short (very wide) screenshots so it stays inside the image.
+        lsz = min(asset["loupe_size"], ph - 52)
+        loupe_im = asset["loupe_im"] if lsz == asset["loupe_size"] else asset["loupe_im"].resize((lsz, lsz), Image.Resampling.LANCZOS)
         target_rx, target_ry = to_panel(tcx, tcy, rx0, ly0)
         lp_x = rx0 + 18 if target_rx > rx0 + pw * 0.5 else rx0 + pw - lsz - 18
-        lp_y = ly0 + ph - lsz - 18 if target_ry < ly0 + ph * 0.5 else ly0 + 18
+        lp_y = ly0 + ph - lsz - 18 if target_ry < ly0 + ph * 0.5 else ly0 + 46
+        lp_y = max(ly0 + 40, min(lp_y, ly0 + ph - lsz - 8))
 
-        # Soft drop shadow
-        d.rounded_rectangle([lp_x + 4, lp_y - 20, lp_x + lsz + 14, lp_y + lsz + 14], radius=12, fill=(6, 8, 12))
-        d.rounded_rectangle([lp_x - 4, lp_y - 28, lp_x + lsz + 4, lp_y + lsz + 4], radius=10, fill=CARD_BG, outline=GREEN if clicked else TEAL, width=3)
-        d.text((lp_x + 8, lp_y - 23), "3.5x TARGET ZOOM", fill=GREEN if clicked else TEAL, font=F_XS)
-        im.paste(asset["loupe_im"], (lp_x, lp_y))
+        d.rectangle([lp_x - 4 + 6, lp_y - 32 + 6, lp_x + lsz + 4 + 6, lp_y + lsz + 4 + 6], fill=SHADOW)
+        d.rectangle([lp_x - 4, lp_y - 32, lp_x + lsz + 4, lp_y + lsz + 4], fill=(255, 255, 255), outline=LINE, width=1)
+        d.text((lp_x + 4, lp_y - 10), "3.5x on the target", fill=MUTE, font=F_SMALL, anchor="ls")
+        im.paste(loupe_im, (lp_x, lp_y))
 
         slx1, sly1, slx2, sly2 = asset["loupe_rect_src"]
         lscale = lsz / max(float(slx2 - slx1), 1.0)
@@ -544,24 +429,26 @@ def render_clip_frame(asset: dict[str, Any], t_sec: float, clip_idx: int, total_
         by1_l = lp_y + (y1 - sly1) * lscale
         bx2_l = lp_x + (x2 - slx1) * lscale
         by2_l = lp_y + (y2 - sly1) * lscale
-        d.rectangle([bx1_l, by1_l, bx2_l, by2_l], outline=GREEN, width=3)
+        d.rectangle([bx1_l - 2, by1_l - 2, bx2_l + 2, by2_l + 2], outline=(255, 255, 255), width=2)
+        d.rectangle([bx1_l, by1_l, bx2_l, by2_l], outline=INK, width=2)
         if clicked:
             ux_l = lp_x + (asset["ours_xy"][0] - slx1) * lscale
             uy_l = lp_y + (asset["ours_xy"][1] - sly1) * lscale
-            d.ellipse([ux_l - 7, uy_l - 7, ux_l + 7, uy_l + 7], fill=TERRA, outline=INK, width=2)
+            d.ellipse([ux_l - 7, uy_l - 7, ux_l + 7, uy_l + 7], fill=OURS, outline=(255, 255, 255), width=2)
 
     if t_sec >= 1.00:
-        _draw_cursor(d, cur_l[0], cur_l[1], RED if clicked else INK)
-        _draw_cursor(d, cur_r[0], cur_r[1], GREEN if clicked else INK)
+        _draw_cursor(d, cur_l[0], cur_l[1], MISS if clicked else BASE_CUR)
+        _draw_cursor(d, cur_r[0], cur_r[1], OURS)
 
-    by_bar = ly0 + ph + 24
+    by_bar = ly0 + ph + 52
     if clicked:
-        _draw_pill(d, lx0, by_bar, f"MISS  ·  {asset['err_base']:,.0f} px off target", RED, INK, font=F_H3, pad_x=22, pad_y=10)
-        _draw_pill(d, rx0, by_bar, f"HIT  ·  {asset['err_ours']:.1f} px from center", GREEN, (10, 20, 15), font=F_H3, pad_x=22, pad_y=10)
+        d.text((lx0, by_bar), f"Miss, {asset['err_base']:,.0f} px off target", fill=MISS, font=F_RESULT, anchor="ls")
+        d.text((rx0, by_bar), f"Hit, {asset['err_ours']:.1f} px from center", fill=OURS, font=F_RESULT, anchor="ls")
     else:
-        _draw_pill(d, lx0, by_bar, "Predicting single-pass...", CARD_BG, MUTED, font=F_MED, pad_x=18, pad_y=10)
-        _draw_pill(d, rx0, by_bar, "Zoom-Consistency locking target...", CARD_BG, TEAL, font=F_MED, pad_x=18, pad_y=10)
+        d.text((lx0, by_bar), "Predicting in one pass...", fill=MUTE, font=F_RESULT, anchor="ls")
+        d.text((rx0, by_bar), "Zooming in on the target...", fill=MUTE, font=F_RESULT, anchor="ls")
 
+    _footer(d, "Real ScreenSpot-Pro screenshot and recorded predictions. Base: 1 pass (50.79% overall). Ours: zoom-consistency harness, 3 passes (61.80% overall).")
     return im
 
 
@@ -627,18 +514,16 @@ def main() -> int:
             write_frame(frame)
             last_frame = frame
 
-    # 3. Animated Benchmark Race Finale (5.0s)
-    n_race = int(5.0 * FPS)
-    first_race = render_race_frame(0.0, stats)
+    # 3. Plate 1 finale: bars grow over 1.6s (41 Chrome frames, each held ~1.2 video frames), then hold (5.0s total)
+    race = render_race_frames()
     if last_frame is not None:
-        crossfade(last_frame, first_race)
+        crossfade(last_frame, race[0])
+    n_race, n_grow = int(5.0 * FPS), int(1.6 * FPS)
     for f in range(n_race):
-        t = f / float(FPS)
-        frame = first_race if f == 0 else render_race_frame(t, stats)
-        if f == int(3.8 * FPS):
-            frame.save(OUT_DIR / "demo_keyframe_race.png")
+        frame = race[min(len(race) - 1, round(f / n_grow * (len(race) - 1)))] if f < n_grow else race[-1]
         write_frame(frame)
         last_frame = frame
+    race[-1].save(OUT_DIR / "demo_keyframe_race.png")
 
     # 4. Final Metrics Card (3.6s)
     outro_im = render_outro_frame(stats)
@@ -654,7 +539,7 @@ def main() -> int:
     rc = proc.wait()
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed ({rc}): {err[-500:]}")
-    print(f"Rendered 1080p v2 demo video: {out_mp4} ({out_mp4.stat().st_size / (1024*1024):.2f} MB)")
+    print(f"Rendered 1080p serif demo video: {out_mp4} ({out_mp4.stat().st_size / (1024*1024):.2f} MB)")
     return 0
 
 
