@@ -433,7 +433,7 @@ Comptes vérifiés sur X le 7 décembre 2026. Laurent Sifre a quitté H pour Mic
 
 ## 13. Vidéo démo : 6 clips 4K réels (Base 0.8B contre notre 0.8B)
 
-Toutes les captures viennent du split officiel ScreenSpot-Pro (`full_sspro_08b_baseline` contre `full_sspro_v2opd27_qk75_zc`). La vidéo actuelle : `site/exports/v1_frontier/demo_base_vs_ours_08b.mp4` (1080p, 38,7 s, 2,78 Mo), script `analysis/render_demo_video.py`, déjà dans la DA serif bleu : fond blanc, titres Newsreader, texte Geist, base en gris, nous en `#1E3FD8`, ratés en rouge `#B5402A` comme la Planche 4. Déroulé : intro, 6 clips, la Planche 1 dont les barres montent, puis un écran final de trois chiffres. Polices dans `design/benchmark-options/fonts/` (OFL).
+Toutes les captures viennent du split officiel ScreenSpot-Pro (`full_sspro_08b_baseline` contre `full_sspro_v2opd27_qk75_zc`). La vidéo actuelle : `site/exports/v1_frontier/demo_base_vs_ours_08b.mp4` (1080p, 25,8 s, 1,33 Mo), script `analysis/render_demo_video.py`. Format validé par Paul : côte à côte épuré. Les deux captures bord à bord (base à gauche, nous à droite), une ligne de légende sous chaque moitié (« Base 0.8B  Miss, 2,769 px off » en rouge `#B5402A`, « Ours 0.8B  Hit, 0.2 px » en bleu `#1E3FD8`), puis l'app et la consigne en gris. Coupes franches entre les 6 clips. Pas d'intro, pas de planche finale, pas de loupe, pas de pastilles ni de fondus : Paul a rejeté la version « slides » (« mode PowerPoint »). Polices Geist et Newsreader dans `design/benchmark-options/fonts/` (OFL).
 
 | # | App | ID | Instruction exacte | Image (relative au dépôt) | Erreur base 0.8B | Erreur notre 0.8B |
 |---:|---|---|---|---|---:|---:|

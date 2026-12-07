@@ -36,10 +36,7 @@ const THEMES = {
   // Grotesk + mono numerals, deep racing green accent.
   green: { sans: "Geist", display: "Geist", dw: 400, dls: -1.8, ink: "#0E1411", mute: "#8C948F", bar: "#EAEEEC", ours: "#0F5C3F", mono: true },
 };
-const Q = new URLSearchParams(location.search);
-const T = THEMES[Q.get("v") || "ink"];
-// Animation progress for the demo video (?t=0..1); static plate when absent.
-const TT = Math.max(0, Math.min(1, Number(Q.get("t") ?? 1)));
+const T = THEMES[new URLSearchParams(location.search).get("v") || "ink"];
 
 const NS = "http://www.w3.org/2000/svg", svg = document.getElementById("s");
 function txt(x, y, s, o = {}) {
@@ -69,9 +66,9 @@ function render() {
   const base = 726, top = 262, max = 70, h = (a) => (a / max) * (base - top);
   const x0 = 96, x1 = 1504, slot = (x1 - x0) / DATA.length, bw = 30;
   DATA.forEach(([name, size, acc, file, ours], i) => {
-    const x = x0 + slot * (i + 0.5), bh = h(acc) * (1 - (1 - TT) ** 3);
+    const x = x0 + slot * (i + 0.5), bh = h(acc);
     rect({ x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: ours ? T.ours : T.bar });
-    if (TT === 1) txt(x, base - bh - 12, ours ? acc.toFixed(2) : acc.toFixed(1),
+    txt(x, base - bh - 12, ours ? acc.toFixed(2) : acc.toFixed(1),
       { ff: NUM, fs: ours ? 17 : 12.5, fw: ours ? 600 : 400, fill: ours ? T.ours : T.mute, anchor: "middle" });
     logo(x, base + 28, file);
     txt(x, base + 64, name, { fs: 12.5, fw: ours ? 600 : 400, fill: ours ? T.ours : T.ink, anchor: "middle" });
