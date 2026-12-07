@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plates 2-4 - serif blue</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #fff; }
+  .frame { width: 1600px; height: 900px; overflow: hidden; background: #fff; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<div class="frame"><svg id="s" width="1600" height="900" viewBox="0 0 1600 900"></svg></div>
+<script>
+// Same system as plate1-min.html?v=serif. All figures: docs/HANDOFF_DESIGN_AND_BENCHMARK_CLAUDE.md
+const INK = "#111318", MUTE = "#8A8F98", FAINT = "#B3B7BE", BAR = "#E9EDF5", OURS = "#1E3FD8";
+const SANS = "Geist", SERIF = "Newsreader";
+const GRAYSCALE = new Set(["gamai.png"]);
+
+const NS = "http://www.w3.org/2000/svg", svg = document.getElementById("s");
+function node(tag, a) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; }
+function txt(x, y, s, o = {}) {
+  const e = node("text", { x, y, "font-family": o.ff || SANS, "font-size": o.fs || 14, "font-weight": o.fw || 400,
+    fill: o.fill || INK, "text-anchor": o.anchor || "start", "letter-spacing": o.ls || 0 });
+  e.textContent = s;
+}
+const rect = (a) => node("rect", a);
+function logo(x, cy, file) {
+  if (file === "ours") {
+    node("circle", { cx: x, cy, r: 12, fill: OURS });
+    node("circle", { cx: x, cy, r: 4.8, fill: "#fff" });
+  } else if (file && file.startsWith("#")) { // no public logo: neutral initials
+    node("circle", { cx: x, cy, r: 12, fill: "#fff", stroke: "#D5D9E0" });
+    txt(x, cy + 4, file.slice(1), { fs: 10, fw: 600, fill: MUTE, anchor: "middle" });
+  } else if (file) {
+    const img = node("image", { href: "logos/" + file, x: x - 26, y: cy - 13, width: 52, height: 26, preserveAspectRatio: "xMidYMid meet" });
+    if (GRAYSCALE.has(file)) img.setAttribute("style", "filter: grayscale(1)"); // official mark is purple, banned in this DA
+  }
+}
+function header(eyebrow, title) {
+  txt(96, 104, eyebrow, { fs: 17, fw: 500, fill: MUTE });
+  txt(96, 168, title, { ff: SERIF, fs: 58, ls: -1.0 });
+}
+function footer(s) { txt(96, 852, s, { fs: 11.5, fill: FAINT }); }
+function swatch(x, y, fill, label) {
+  rect({ x, y: y - 11, width: 12, height: 12, fill });
+  txt(x + 20, y, label, { fs: 14, fill: INK });
+}
+
+// =====================================================================
+// Plate 2. Same 0.8B, before and after, per official ScreenSpot-Pro segment.
+// =====================================================================
+function plate2() {
+  header("ScreenSpot-Pro, same 0.8B before and after", "Biggest gains on the hardest screens.");
+  swatch(1290, 104, BAR, "Base 0.8B");
+  swatch(1412, 104, OURS, "Ours 0.8B");
+  // [segment, n, base %, ours %]
+  const SEG = [
+    ["Overall", 1581, 50.79, 63.57],
+    ["CAD", 261, 38.31, 60.54], ["Tiny targets", 929, 37.03, 51.88], ["Icons", 604, 27.32, 41.56],
+    ["Scientific", 254, 52.36, 66.14], ["Development", 299, 48.83, 61.87], ["Text", 977, 65.30, 77.18],
+    ["Office", 230, 69.57, 79.57], ["Creative", 341, 45.45, 54.84], ["OS", 196, 55.61, 63.27],
+  ];
+  const base = 726, top = 262, max = 85, h = (a) => (a / max) * (base - top);
+  const x0 = 96, x1 = 1504, slot = (x1 - x0) / SEG.length, bw = 30, gap = 6;
+  SEG.forEach(([name, n, b, o], i) => {
+    const cx = x0 + slot * (i + 0.5), xb = cx - gap / 2 - bw, xo = cx + gap / 2;
+    rect({ x: xb, y: base - h(b), width: bw, height: h(b), fill: BAR });
+    rect({ x: xo, y: base - h(o), width: bw, height: h(o), fill: OURS });
+    txt(xb + bw / 2, base - h(b) - 10, b.toFixed(i === 0 ? 2 : 1), { fs: 12, fill: MUTE, anchor: "middle" });
+    txt(xo + bw / 2, base - h(o) - 10, o.toFixed(i === 0 ? 2 : 1), { fs: 12.5, fw: 600, fill: OURS, anchor: "middle" });
+    txt(cx, base + 34, name, { fs: 13, fw: i === 0 ? 600 : 400, anchor: "middle" });
+    txt(cx, base + 58, "+" + (o - b).toFixed(1), { fs: 17, fw: 600, fill: OURS, anchor: "middle" });
+    txt(cx, base + 80, "n = " + n.toLocaleString("en-US"), { fs: 11.5, fill: MUTE, anchor: "middle" });
+  });
+  node("line", { x1: x0 + slot, x2: x0 + slot, y1: top + 20, y2: base + 84, stroke: "#E4E7EC" });
+  footer("Paired on the same 1,581 screens: 234 fixed, 32 broken (McNemar p = 4.2e-39). Tiny targets: < 0.05% of screen area. Strict 5-fold unseen-app OOF.");
+}
+
+// =====================================================================
+// Plate 3. HoloCascade in the ScreenSpot-Pro top 10.
+// =====================================================================
+function plate3() {
+  header("ScreenSpot-Pro, top 10 worldwide", "HoloCascade ties #1, on unseen apps.");
+  // [label, sub, score, logo, note above bar]
+  const TOP = [
+    ["AdaZoom-GUI-4B", "+ Qwen3.5-397B", 76.79, "#AZ"],
+    ["MAI-UI-32B", "Tongyi Lab", 77.46, "alibaba-color.svg"],
+    ["Holo2-235B", "agentic", 78.49, "hcompany.svg"],
+    ["KV-Ground-8B", "GUI-Owl zoom", 80.52, "vocaela.webp"],
+    ["KV-Ground-8B", "+ Qwen3.5 router", 80.90, "vocaela.webp"],
+    ["Indeed-UI-8B", "zoom-in", 80.96, "indeed-color.svg"],
+    ["Indeed-UI-32B", "best single model", 82.73, "indeed-color.svg"],
+    ["GroundCascade", "Indeed-32B + KV-8B", 85.14, "indeed-color.svg"],
+    ["GAMA-Cascade", "tuned on test set", 85.71, "gamai.png"],
+    ["HoloCascade", "unseen-app OOF", 85.71, "ours", true],
+  ];
+  const base = 726, top = 262, max = 90, h = (a) => (a / max) * (base - top);
+  const x0 = 96, x1 = 1504, slot = (x1 - x0) / TOP.length, bw = 44;
+  TOP.forEach(([name, sub, acc, file, ours], i) => {
+    const x = x0 + slot * (i + 0.5), bh = h(acc);
+    rect({ x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: ours ? OURS : BAR });
+    txt(x, base - bh - 12, acc.toFixed(2), { fs: ours ? 17 : 13, fw: ours ? 600 : 400, fill: ours ? OURS : MUTE, anchor: "middle" });
+    logo(x, base + 28, file);
+    txt(x, base + 64, name, { fs: 13, fw: ours ? 600 : 400, fill: ours ? OURS : INK, anchor: "middle" });
+    txt(x, base + 83, sub, { fs: 12, fill: ours ? OURS : MUTE, anchor: "middle" });
+  });
+  footer("HoloCascade: Holo4-27B (Qwen3.5) + Qwen3-VL specialists, arbiter trained 5-fold on unseen apps, 1,355 / 1,581. GAMA-Cascade thresholds tuned on ScreenSpot-Pro, per its authors.");
+}
+
+// =====================================================================
+// Plate 4. Four steps from 50.8 to 63.57, and what failed.
+// =====================================================================
+function plate4() {
+  header("ScreenSpot-Pro, how the 0.8B got there", "Four steps, one 0.8B model.");
+  // [label, sub, from, to, kind]
+  const STEPS = [
+    ["Base", "Holo3.1-0.8B, 1 pass", 0, 50.79, "base"],
+    ["Harness", "zero retraining", 50.79, 59.10, "step"],
+    ["Post-training", "OPD + QK-Restore", 59.10, 62.50, "step"],
+    ["Self-cascade", "8 views, 0.8B only", 62.50, 63.57, "step"],
+    ["Ours", "pure 0.8B", 0, 63.57, "ours"],
+    ["Holo3.1-4B", "H Company, 5x larger", 0, 66.50, "target"],
+  ];
+  const base = 726, top = 262, max = 70, h = (a) => (a / max) * (base - top);
+  const x0 = 96, x1 = 1060, slot = (x1 - x0) / STEPS.length, bw = 52;
+  STEPS.forEach(([name, sub, from, to, kind], i) => {
+    const x = x0 + slot * (i + 0.5);
+    const y = base - h(to), hh = h(to) - h(from);
+    if (kind === "target") rect({ x: x - bw / 2 + 0.75, y: y + 0.75, width: bw - 1.5, height: hh - 1.5, fill: "#fff", stroke: "#C9CFDA", "stroke-width": 1.5 });
+    else rect({ x: x - bw / 2, y, width: bw, height: hh, fill: kind === "base" ? BAR : OURS, opacity: kind === "step" ? 0.55 : 1 });
+    // connector from the top of this bar to the next bar
+    if (i < 3) node("line", { x1: x + bw / 2, x2: x + slot - bw / 2, y1: y + 0.5, y2: y + 0.5, stroke: "#C9CFDA" });
+    const label = kind === "step" ? "+" + (to - from).toFixed(1) : to.toFixed(2);
+    txt(x, y - 12, label, { fs: kind === "ours" ? 17 : 13.5, fw: kind === "base" || kind === "target" ? 400 : 600,
+      fill: kind === "base" || kind === "target" ? MUTE : OURS, anchor: "middle" });
+    if (kind === "target") logo(x, base + 28, "hcompany.svg");
+    if (kind === "ours") logo(x, base + 28, "ours");
+    txt(x, base + 64, name, { fs: 13, fw: kind === "ours" ? 600 : 400, fill: kind === "ours" ? OURS : INK, anchor: "middle" });
+    txt(x, base + 83, sub, { fs: 12, fill: MUTE, anchor: "middle" });
+  });
+
+  // What failed: negative deltas, drawn down from a zero line on the same pixel scale.
+  const fx = 1180;
+  txt(fx, 300, "What failed", { ff: SERIF, fs: 30 });
+  const FAIL = [
+    ["Full SFT", "no QK-Restore", "ScreenSpot-Pro", -14.9],
+    ["Toolbar carving", "in pass 1", "200-screen subset", -7.5],
+    ["Frozen", "dual head", "OSWorld-G", -1.5],
+  ];
+  const z = 350, colW = 108, fbw = 44, ly = 520;
+  node("line", { x1: fx, x2: 1504, y1: z + 0.5, y2: z + 0.5, stroke: "#C9CFDA" });
+  FAIL.forEach(([l1, l2, bench, d], i) => {
+    const x = fx + colW * (i + 0.5), hh = h(-d);
+    rect({ x: x - fbw / 2, y: z + 1, width: fbw, height: hh, fill: "#F3D9D3" });
+    txt(x, z + hh + 22, d.toFixed(1), { fs: 14, fw: 600, fill: "#B5402A", anchor: "middle" });
+    txt(x, ly, l1, { fs: 12.5, anchor: "middle" });
+    txt(x, ly + 18, l2, { fs: 12.5, anchor: "middle" });
+    txt(x, ly + 38, bench, { fs: 11, fill: MUTE, anchor: "middle" });
+  });
+  footer("Steps measured on ScreenSpot-Pro (n = 1,581), strict 5-fold unseen-app OOF. Holo3.1-4B as reported by H Company. Ablation deltas in points, on the benchmark named.");
+}
+
+const p = new URLSearchParams(location.search).get("p") || "2";
+Promise.all(["400 20px Geist", "500 20px Geist", "600 20px Geist", "400 20px Newsreader"].map((f) => document.fonts.load(f)))
+  .then(() => ({ 2: plate2, 3: plate3, 4: plate4 })[p]());
+</script>
+</body>
+</html>
