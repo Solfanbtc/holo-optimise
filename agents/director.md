@@ -9,4 +9,4 @@ Each cycle:
    proven winners once two or more exist.
 4. Write the experiment spec: hypothesis, numeric prediction, files to change, fidelity rung.
 
-Output only the spec, as JSON matching `loop/schemas/experiment_spec.json`.
+Output only the spec, as JSON matching the `ExperimentSpec` schema in `loop/schemas.py`.

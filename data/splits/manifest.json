@@ -1,0 +1,14 @@
+{
+  "splits": {
+    "dev_confirm.jsonl": {
+      "count": 379,
+      "sha256": "a2c7601e4252667534c30b5847bc6ff37ef1f6e1654a6915d16927fb51ed59c4",
+      "unique_images": 218
+    },
+    "dev_search.jsonl": {
+      "count": 893,
+      "sha256": "1c659dd93cb74c047115560d6f9883e4e8b2223c7e6c493efa9646c80a3dcc77",
+      "unique_images": 509
+    }
+  }
+}

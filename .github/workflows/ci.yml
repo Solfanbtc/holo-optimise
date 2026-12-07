@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Unit tests
+        run: uv run pytest -q
+      - name: Frozen arbiter integrity
+        run: uv run python -m loop.guard verify
+      - name: Experiment branches stay in scope
+        if: startsWith(github.head_ref, 'exp/')
+        run: uv run python -m loop.guard scope --base origin/${{ github.base_ref }}
