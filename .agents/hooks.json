@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .agents/hooks/guard_hook.py",
+            "command": "python3 hooks/guard_hook.py",
             "timeout": 10
           }
         ]

@@ -135,8 +135,8 @@ async def experiment(spec: ExperimentSpec, base: str) -> dict:
     git("commit", "-m", f"exp({spec.id}): {spec.hypothesis[:60]}")
     try:
         return {"stage": "eval", "status": "done", "result": run_experiment.run(spec)}
-    except run_experiment.EvaluatorNotReady as e:
-        return {"stage": "eval", "status": "pending", "reason": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"stage": "eval", "status": "failed", "reason": repr(e)}
 
 
 async def cycle(base: str) -> None:
