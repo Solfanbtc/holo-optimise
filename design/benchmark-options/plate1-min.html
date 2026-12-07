@@ -15,13 +15,16 @@
 <div class="frame"><svg id="s" width="1600" height="900" viewBox="0 0 1600 900"></svg></div>
 <script>
 // ScreenSpot-Pro, n = 1,581. Source: docs/HANDOFF_DESIGN_AND_BENCHMARK_CLAUDE.md section 3.2
-const DATA = [
-  ["Claude CU", "n/a", 17.10], ["GPT-5 min.", "n/a", 18.53], ["UI-TARS", "72B", 38.14],
-  ["Holo3.1 base", "0.8B", 50.79], ["Qwen2.5-VL", "72B", 53.32], ["Holo3.1", "0.8B", 54.30],
-  ["GUI-Owl-1.5", "2B", 57.80], ["Holo2", "8B", 58.89], ["Seed-1.5-VL", "20B", 60.91],
-  ["UI-TARS-1.5", "7B", 61.61], ["UI-Venus", "72B", 61.86], ["KV-Ground", "4B", 63.19],
-  ["Holo1.5", "72B", 63.25], ["HuzzleWorld", "1B", 63.50], ["Ours", "0.8B", 63.57, true],
-  ["GTA1", "32B", 63.63], ["Holo3.1", "4B", 66.50],
+const DATA = [ // [label, size, accuracy, logo file in logos/, ours]
+  ["Claude CU", "n/a", 17.10, "claude-color.svg"], ["GPT-5 min.", "n/a", 18.53, "openai.svg"],
+  ["UI-TARS", "72B", 38.14, "bytedance-color.svg"], ["Holo3.1 base", "0.8B", 50.79, "hcompany.svg"],
+  ["Qwen2.5-VL", "72B", 53.32, "qwen-color.svg"], ["Holo3.1", "0.8B", 54.30, "hcompany.svg"],
+  ["GUI-Owl-1.5", "2B", 57.80, "alibaba-color.svg"], ["Holo2", "8B", 58.89, "hcompany.svg"],
+  ["Seed-1.5-VL", "20B", 60.91, "bytedance-color.svg"], ["UI-TARS-1.5", "7B", 61.61, "bytedance-color.svg"],
+  ["UI-Venus", "72B", 61.86, "antgroup-color.svg"], ["KV-Ground", "4B", 63.19, "vocaela.webp"],
+  ["Holo1.5", "72B", 63.25, "hcompany.svg"], ["HuzzleWorld", "1B", 63.50, "huzzle-favicon.png"],
+  ["Ours", "0.8B", 63.57, null, true], ["GTA1", "32B", 63.63, "salesforce-color.svg"],
+  ["Holo3.1", "4B", 66.50, "hcompany.svg"],
 ];
 
 // Three type / colour pairings on one layout.
@@ -43,24 +46,35 @@ function txt(x, y, s, o = {}) {
   for (const k in a) e.setAttribute(k, a[k]);
   e.textContent = s; svg.appendChild(e);
 }
-function rect(a) { const e = document.createElementNS(NS, "rect"); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); }
+function node(tag, a) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; }
+const rect = (a) => node("rect", a);
+// Official lab mark, fitted in a 52 x 26 box centred on (x, cy). Ours: a plain accent ring.
+function logo(x, cy, file) {
+  if (!file) {
+    node("circle", { cx: x, cy, r: 12, fill: T.ours });
+    node("circle", { cx: x, cy, r: 4.8, fill: "#fff" });
+    return;
+  }
+  node("image", { href: "logos/" + file, x: x - 26, y: cy - 13, width: 52, height: 26, preserveAspectRatio: "xMidYMid meet" });
+}
 
 function render() {
   const NUM = T.mono ? "Geist Mono" : T.sans;
   txt(96, 104, "ScreenSpot-Pro", { fs: 17, fw: 500, fill: T.mute });
   txt(96, 168, "0.8B, ahead of every 72B model.", { ff: T.display, fs: 58, fw: T.dw, ls: T.dls });
 
-  const base = 742, top = 262, max = 70, h = (a) => (a / max) * (base - top);
+  const base = 726, top = 262, max = 70, h = (a) => (a / max) * (base - top);
   const x0 = 96, x1 = 1504, slot = (x1 - x0) / DATA.length, bw = 30;
-  DATA.forEach(([name, size, acc, ours], i) => {
+  DATA.forEach(([name, size, acc, file, ours], i) => {
     const x = x0 + slot * (i + 0.5), bh = h(acc);
     rect({ x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: ours ? T.ours : T.bar });
     txt(x, base - bh - 12, ours ? acc.toFixed(2) : acc.toFixed(1),
       { ff: NUM, fs: ours ? 17 : 12.5, fw: ours ? 600 : 400, fill: ours ? T.ours : T.mute, anchor: "middle" });
-    txt(x, base + 34, name, { fs: 12.5, fw: ours ? 600 : 400, fill: ours ? T.ours : T.ink, anchor: "middle" });
-    txt(x, base + 54, size, { ff: NUM, fs: 12, fill: ours ? T.ours : T.mute, anchor: "middle" });
+    logo(x, base + 28, file);
+    txt(x, base + 64, name, { fs: 12.5, fw: ours ? 600 : 400, fill: ours ? T.ours : T.ink, anchor: "middle" });
+    txt(x, base + 83, size, { ff: NUM, fs: 12, fill: ours ? T.ours : T.mute, anchor: "middle" });
   });
-  txt(96, 852, "Source: GUI-Agent/grounding-leaderboard, H Company. n = 1,581.", { fs: 11.5, fill: "#B3B7BE" });
+  txt(96, 852, "Source: GUI-Agent/grounding-leaderboard, H Company. n = 1,581. Logos are trademarks of their owners.", { fs: 11.5, fill: "#B3B7BE" });
 }
 Promise.all(["400 20px Geist", "500 20px Geist", "600 20px Geist", "400 20px 'Geist Mono'", "600 20px 'Geist Mono'", "400 20px Newsreader"]
   .map((f) => document.fonts.load(f))).then(render);
