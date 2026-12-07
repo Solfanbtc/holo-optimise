@@ -189,8 +189,8 @@ Toutes les captures proviennent du split officiel `ScreenSpot-Pro` (`full_sspro_
   > We just pushed @hcompany_ai Holo-3.1-0.8B from 50.8% to 63.57% (1005/1581) on ScreenSpot-Pro and 51.3% to 62.55% on OSWorld-G, taking #1 worldwide <=1B and beating 72B VLMs. Sharing v1 with a side-by-side 4K demo while pushing closer to Holo3.1-4B (66.5%).
 - **Tweet 2 (`277 chars`, attacher Planche 1)** :
   > Half the gain needed zero retraining. Wrapping the base 0.8B in an adaptive zoom loop (~2.5 passes), soft-digit decoding, and cyclic top-bar rolling adds +8.3 pts on 4K screens out of the box. As these harnesses commoditize, tiny sub-1B models get weirdly good on weak laptops.
-- **Tweet 3 (`256 chars`, attacher Planche 2)** :
-  > Breaking down the gains: CAD jumps +22.2 pts (38.3% to 60.5%), Scientific +13.8 pts, and Micro icons +14.9 pts, with 234 wins vs only 32 regressions (7.3x ratio). In our misses, GatedDeltaNet dropped 23 pts in the top 12% bar until QK-Restore 75% fixed it.
+- **Tweet 3 (`257 chars`, attacher Planche 2)** :
+  > Breaking down the gains: CAD jumps +22.2 pts (38.3% to 60.5%), Scientific +13.8 pts, and tiny targets +14.9 pts, with 234 wins vs only 32 regressions (7.3x ratio). In our misses, GatedDeltaNet dropped 23 pts in the top 12% bar until QK-Restore 75% fixed it.
 - **Tweet 4 (`258 chars`, attacher Planche 3)** :
   > Also tested cross-family routing (HoloCascade): pairing Holo4-27B native 4K (74.1%, Qwen3.5) with Qwen3-VL models (KV-Ground-8B, Indeed-UI-32B, GUI-Owl-32B) via a strict unseen-app 5-fold arbiter hits 85.71% (1355/1581) on ScreenSpot-Pro, tying GAMA-Cascade.
 - **Tweet 5 (`274 chars`, attacher Planche 4 ou texte seul)** :
