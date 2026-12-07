@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plate 1 - design options</title>
+<style>
+  @font-face { font-family: "GeistV"; src: local("Geist"), local("Geist Variable"); }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  .frame { width: 1600px; height: 900px; position: relative; overflow: hidden; background: #fff; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<div class="frame"><svg id="s" width="1600" height="900" viewBox="0 0 1600 900"></svg></div>
+<script>
+// ScreenSpot-Pro, n = 1,581. Source: docs/HANDOFF_DESIGN_AND_BENCHMARK_CLAUDE.md section 3.2
+const DATA = [
+  { name: "Claude Computer Use", short: ["Claude", "CU"], lab: "Anthropic", mono: "A", size: "n/a", acc: 17.10 },
+  { name: "GPT-5 minimal", short: ["GPT-5", "minimal"], lab: "OpenAI", mono: "O", size: "n/a", acc: 18.53 },
+  { name: "UI-TARS-72B", short: ["UI-TARS", ""], lab: "ByteDance", mono: "B", size: "72B", acc: 38.14 },
+  { name: "Holo-3.1-0.8B base", short: ["Holo3.1", "base"], lab: "H Company", mono: "H", size: "0.8B", acc: 50.79 },
+  { name: "Qwen2.5-VL-72B", short: ["Qwen2.5", "VL"], lab: "Alibaba", mono: "Q", size: "72B", acc: 53.32 },
+  { name: "Holo3.1-0.8B (official)", short: ["Holo3.1", "official"], lab: "H Company", mono: "H", size: "0.8B", acc: 54.30 },
+  { name: "GUI-Owl-1.5-2B", short: ["GUI-Owl", "1.5"], lab: "Alibaba", mono: "Q", size: "2B", acc: 57.80 },
+  { name: "Holo2-8B", short: ["Holo2", ""], lab: "H Company", mono: "H", size: "8B", acc: 58.89 },
+  { name: "Seed-1.5-VL", short: ["Seed", "1.5-VL"], lab: "ByteDance", mono: "B", size: "20B", acc: 60.91 },
+  { name: "UI-TARS-1.5", short: ["UI-TARS", "1.5"], lab: "ByteDance", mono: "B", size: "7B", acc: 61.61 },
+  { name: "UI-Venus-72B", short: ["UI-Venus", ""], lab: "Ant Group", mono: "AG", size: "72B", acc: 61.86 },
+  { name: "KV-Ground-4B", short: ["KV-Ground", ""], lab: "KV-Ground", mono: "KV", size: "4B", acc: 63.19 },
+  { name: "Holo1.5-72B", short: ["Holo1.5", ""], lab: "H Company", mono: "H", size: "72B", acc: 63.25 },
+  { name: "HuzzleWorld-1B", short: ["Huzzle", "World"], lab: "Huzzle", mono: "Hz", size: "1B", acc: 63.50 },
+  { name: "Ours", short: ["Ours", "pure 0.8B"], lab: "Ours", mono: "", size: "0.8B", acc: 63.57, ours: true },
+  { name: "GTA1-32B", short: ["GTA1", ""], lab: "Alibaba", mono: "Q", size: "32B", acc: 63.63 },
+  { name: "Holo3.1-4B", short: ["Holo3.1", "official"], lab: "H Company", mono: "H", size: "4B", acc: 66.50 },
+];
+const SMALL = (d) => d.size === "0.8B" || d.size === "1B";
+
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("s");
+function el(tag, attrs, parent = svg, txt) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (txt !== undefined) e.textContent = txt;
+  parent.appendChild(e);
+  return e;
+}
+function t(x, y, s, o = {}) {
+  return el("text", Object.assign({ x, y, "font-family": o.ff || FONT, "font-size": o.fs || 14,
+    fill: o.fill || INK, "font-weight": o.fw || 400, "text-anchor": o.anchor || "start",
+    "letter-spacing": o.ls || 0, "font-style": o.italic ? "italic" : "normal" }, o.attrs || {}), o.parent || svg, s);
+}
+// Typographic chip in place of the lab logo (official SVG logos are swapped in at production).
+function chip(cx, cy, d, o) {
+  const r = o.r || 11;
+  if (d.ours) {
+    el("circle", { cx, cy, r, fill: o.accent });
+    el("circle", { cx, cy, r: r * 0.36, fill: "#fff" });
+    return;
+  }
+  el("circle", { cx, cy, r, fill: "none", stroke: o.chipStroke || "#C8CDD5", "stroke-width": 1 });
+  t(cx, cy + 4, d.mono, { ff: o.chipFont || FONT, fs: d.mono.length > 1 ? 9 : 11, fw: 600, fill: o.chipInk || "#5B6472", anchor: "middle" });
+}
+
+const v = new URLSearchParams(location.search).get("v") || "a";
+let FONT = "GeistV, Inter, sans-serif";
+let INK = "#0F172A";
+
+// ---------- layout helpers ----------
+function xSlots(x0, x1) {
+  const n = DATA.length, slot = (x1 - x0) / n;
+  return DATA.map((_, i) => x0 + slot * (i + 0.5));
+}
+
+// =====================================================================
+// A. "Launch": product-release style. One accent, no axis, numbers on bars.
+// =====================================================================
+function renderA() {
+  const ACC = "#2350F5", PALE = "#E7ECF7", MUTED = "#6B7385";
+  t(80, 92, "SCREENSPOT-PRO  ·  1,581 PROFESSIONAL 4K SCREENS", { fs: 13, fill: MUTED, ls: 1.4, fw: 500 });
+  t(80, 152, "A 0.8B model now leads the ≤1B class,", { fs: 46, fw: 600, ls: -1.2 });
+  t(80, 206, "and outscores every 72B model.", { fs: 46, fw: 600, ls: -1.2, fill: "#9AA2B1" });
+
+  // Headline stat block, top right
+  t(1520, 150, "63.57%", { fs: 64, fw: 600, fill: ACC, anchor: "end", ls: -2 });
+  t(1520, 184, "+12.78 pts over base · 1,005 / 1,581", { fs: 15, fill: MUTED, anchor: "end" });
+
+  const base = 700, top = 300, max = 70, h = (a) => (a / max) * (base - top);
+  const xs = xSlots(80, 1520), bw = 46;
+  el("line", { x1: 80, x2: 1520, y1: base + 0.5, y2: base + 0.5, stroke: "#D5DAE3", "stroke-width": 1 });
+  DATA.forEach((d, i) => {
+    const x = xs[i], bh = h(d.acc);
+    el("rect", { x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: d.ours ? ACC : PALE, rx: 3 });
+    t(x, base - bh - 12, d.acc.toFixed(d.ours ? 2 : 1), { fs: d.ours ? 17 : 14, fw: d.ours ? 700 : 500, fill: d.ours ? ACC : "#3D4556", anchor: "middle" });
+    chip(x, base + 30, d, { accent: ACC });
+    t(x, base + 66, d.short[0], { fs: 13, fw: d.ours ? 700 : 500, fill: d.ours ? ACC : INK, anchor: "middle" });
+    t(x, base + 83, d.short[1], { fs: 12, fill: MUTED, anchor: "middle" });
+    t(x, base + 106, d.size, { fs: 12, fw: SMALL(d) ? 700 : 400, fill: SMALL(d) ? ACC : "#A0A7B4", anchor: "middle" });
+  });
+  t(80, 870, "Strict 5-fold unseen-app OOF on H Company's Holo-3.1-0.8B. Third-party scores: GUI-Agent/grounding-leaderboard (b0f829d), H Company Holo3.1 blog.", { fs: 12, fill: "#9AA2B1" });
+}
+
+// =====================================================================
+// B. "Editorial": serif headline, vertical lollipops, one italic annotation.
+// =====================================================================
+function renderB() {
+  FONT = "Inter, sans-serif";
+  const ACC = "#E0452B", STEM = "#CBD1DA", MUTED = "#6B7280";
+  t(80, 120, "The smallest model in the top tier", { ff: "Instrument Serif, serif", fs: 64, ls: -0.5 });
+  t(80, 164, "ScreenSpot-Pro accuracy, 1,581 professional 4K screens. Holo-3.1-0.8B with our harness and post-training.", { fs: 17, fill: MUTED });
+
+  const base = 690, top = 270, lo = 0, hi = 70, y = (a) => base - ((a - lo) / (hi - lo)) * (base - top);
+  const xs = xSlots(150, 1520);
+  [20, 40, 60].forEach((g) => {
+    el("line", { x1: 150, x2: 1520, y1: y(g), y2: y(g), stroke: "#EEF0F3", "stroke-width": 1 });
+    t(132, y(g) + 5, g + "%", { fs: 13, fill: "#9CA3AF", anchor: "end" });
+  });
+  el("line", { x1: 150, x2: 1520, y1: base, y2: base, stroke: "#D1D5DB", "stroke-width": 1 });
+
+  // threshold line at our score
+  const yo = y(63.57);
+  el("line", { x1: 150, x2: 1520, y1: yo, y2: yo, stroke: ACC, "stroke-width": 1, opacity: 0.35 });
+
+  DATA.forEach((d, i) => {
+    const x = xs[i], yy = y(d.acc);
+    el("line", { x1: x, x2: x, y1: base, y2: yy, stroke: d.ours ? ACC : STEM, "stroke-width": d.ours ? 4 : 2, "stroke-linecap": "round" });
+    if (d.ours) el("circle", { cx: x, cy: yy, r: 9, fill: ACC });
+    else el("circle", { cx: x, cy: yy, r: 6, fill: "#fff", stroke: "#8A93A3", "stroke-width": 1.5 });
+    if (d.ours) t(x, yy - 22, "63.57", { ff: "Instrument Serif, serif", fs: 34, fill: ACC, anchor: "middle" });
+    else t(x, yy - 14, d.acc.toFixed(1), { fs: 12, fill: "#6B7280", anchor: "middle" });
+    chip(x, base + 30, d, { accent: ACC, r: 10 });
+    t(x, base + 64, d.short[0], { fs: 13, fw: d.ours ? 600 : 400, fill: d.ours ? ACC : INK, anchor: "middle" });
+    t(x, base + 81, d.short[1] ? d.short[1] : "", { fs: 12, fill: "#9CA3AF", anchor: "middle" });
+    t(x, base + 102, d.size, { fs: 12, fill: SMALL(d) ? ACC : "#9CA3AF", anchor: "middle", italic: false, fw: SMALL(d) ? 600 : 400 });
+  });
+
+  // single italic annotation with hairline leader
+  const ax = xs[10], ay = y(61.86);
+  t(xs[4] - 20, y(80) + 6, "Every model to the left is beaten,", { ff: "Instrument Serif, serif", fs: 24, italic: true, fill: "#374151" });
+  t(xs[4] - 20, y(80) + 34, "including all four 72B systems.", { ff: "Instrument Serif, serif", fs: 24, italic: true, fill: "#374151" });
+  t(80, 868, "Strict 5-fold unseen-app OOF.  95% CI [61.16, 65.90].  Sources: GUI-Agent/grounding-leaderboard (b0f829d), H Company Holo3.1 blog.", { fs: 12, fill: "#9CA3AF" });
+}
+
+// =====================================================================
+// C. "Lab notebook": monospace, metadata table header, outlined bars.
+// =====================================================================
+function renderC() {
+  FONT = "DM Mono, monospace";
+  const ACC = "#0B7A55", LINE = "#C9CFD8", MUTED = "#6B7280";
+  t(80, 90, "FIG. 1", { fs: 13, fill: ACC, fw: 500, ls: 1 });
+  t(160, 90, "ScreenSpot-Pro accuracy by model, ascending", { fs: 13, fill: MUTED });
+  t(80, 150, "0.8B  →  #1 under 1B, ahead of every 72B model", { ff: "GeistV, Inter, sans-serif", fs: 40, fw: 500, ls: -1 });
+
+  // metadata table
+  const rows = [["benchmark", "ScreenSpot-Pro (n = 1,581)"], ["protocol", "5-fold unseen-app OOF"], ["result", "63.57% (1,005 / 1,581)"], ["ci95", "[61.16, 65.90]"], ["vs base", "+12.78 pts · +234 / −32"]];
+  rows.forEach((r, i) => {
+    const col = i < 3 ? 0 : 1, row = i < 3 ? i : i - 3;
+    const x = 80 + col * 520, yy = 200 + row * 24;
+    t(x, yy, r[0].toUpperCase(), { fs: 12, fill: "#9CA3AF", ls: 1 });
+    t(x + 130, yy, r[1], { fs: 13, fill: r[0] === "result" ? ACC : INK, fw: r[0] === "result" ? 500 : 400 });
+  });
+
+  const base = 700, top = 300, max = 70, h = (a) => (a / max) * (base - top);
+  const xs = xSlots(80, 1520), bw = 40;
+  for (let g = 0; g <= 70; g += 10) {
+    const yy = base - h(g);
+    el("line", { x1: 80, x2: 1520, y1: yy, y2: yy, stroke: g === 0 ? "#9CA3AF" : "#F0F2F5", "stroke-width": 1 });
+    if (g && g % 20 === 0) t(1530, yy + 4, g, { fs: 11, fill: "#9CA3AF" });
+  }
+  DATA.forEach((d, i) => {
+    const x = xs[i], bh = h(d.acc);
+    if (d.ours) el("rect", { x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: ACC });
+    else el("rect", { x: x - bw / 2 + 0.5, y: base - bh + 0.5, width: bw - 1, height: bh - 1, fill: "#fff", stroke: LINE, "stroke-width": 1 });
+    t(x, base - bh - 10, d.acc.toFixed(2), { fs: 12, fill: d.ours ? ACC : MUTED, anchor: "middle", fw: d.ours ? 500 : 400 });
+    chip(x, base + 28, d, { accent: ACC, r: 10, chipFont: "DM Mono, monospace" });
+    t(x, base + 62, d.short[0], { fs: 11, fill: d.ours ? ACC : INK, anchor: "middle" });
+    t(x, base + 78, d.short[1], { fs: 11, fill: "#9CA3AF", anchor: "middle" });
+    t(x, base + 100, d.size, { fs: 11, fill: SMALL(d) ? ACC : "#9CA3AF", anchor: "middle" });
+  });
+  t(80, 870, "src: GUI-Agent/grounding-leaderboard@b0f829d · H Company Holo3.1 blog fig. 2 · third-party scores use each author's reported harness", { fs: 11, fill: "#9CA3AF" });
+}
+
+// =====================================================================
+// D. "Decomposed gain": sober bars, our bar split into the four steps.
+// =====================================================================
+function renderD() {
+  const ACC = "#F05A1A", MUTED = "#6B7385";
+  const RAMP = ["#FBD9C6", "#F7A47A", "#F37A43", ACC];
+  t(80, 92, "SCREENSPOT-PRO  ·  n = 1,581", { fs: 13, fill: MUTED, ls: 1.4, fw: 500 });
+  t(80, 150, "One 0.8B model, four steps to #1 under 1B.", { fs: 44, fw: 600, ls: -1.2 });
+  t(80, 190, "65% of the gain comes from the harness alone, with zero retraining.", { fs: 18, fill: MUTED });
+
+  const base = 710, top = 330, max = 70, h = (a) => (a / max) * (base - top);
+  const xs = xSlots(80, 1520), bw = 44;
+  el("line", { x1: 80, x2: 1520, y1: base + 0.5, y2: base + 0.5, stroke: "#D5DAE3" });
+  const steps = [[0, 50.79, "Base"], [50.79, 59.1, "Harness"], [59.1, 62.5, "Post-training"], [62.5, 63.57, "Self-cascade"]];
+  DATA.forEach((d, i) => {
+    const x = xs[i];
+    if (d.ours) {
+      steps.forEach((s, k) => el("rect", { x: x - bw / 2, y: base - h(s[1]), width: bw, height: h(s[1]) - h(s[0]), fill: RAMP[k] }));
+      t(x, base - h(d.acc) - 12, "63.57", { fs: 16, fw: 700, fill: ACC, anchor: "middle" });
+    } else {
+      el("rect", { x: x - bw / 2, y: base - h(d.acc), width: bw, height: h(d.acc), fill: "#EBEDF1", rx: 2 });
+      t(x, base - h(d.acc) - 10, d.acc.toFixed(1), { fs: 12, fill: "#59616F", anchor: "middle" });
+    }
+    chip(x, base + 28, d, { accent: ACC, r: 10 });
+    t(x, base + 62, d.short[0], { fs: 12, fw: d.ours ? 700 : 500, fill: d.ours ? ACC : INK, anchor: "middle" });
+    t(x, base + 78, d.short[1], { fs: 11, fill: MUTED, anchor: "middle" });
+    t(x, base + 100, d.size, { fs: 11, fill: SMALL(d) ? ACC : "#A0A7B4", anchor: "middle", fw: SMALL(d) ? 700 : 400 });
+  });
+
+  // step legend as a row under the subtitle, read left to right like the stack bottom to top
+  const labels = [
+    ["50.79", "Base model", "Holo-3.1-0.8B, 1-pass"],
+    ["+8.3", "Zero-retrain harness", "adaptive zoom, soft-digit, top-bar roll"],
+    ["+3.4", "Surgical post-training", "OPD from Holo4-27B, QK-Restore 75%"],
+    ["+1.1", "Pure 0.8B self-cascade", "8 views, OOF router, no model > 1B"],
+  ];
+  labels.forEach((L, k) => {
+    const lx = 80 + k * 360;
+    el("rect", { x: lx, y: 238, width: 14, height: 14, fill: RAMP[k] });
+    t(lx + 24, 251, L[0], { fs: 16, fw: 700, fill: k ? ACC : INK });
+    t(lx + 80, 251, L[1], { fs: 15, fw: 600 });
+    t(lx + 24, 272, L[2], { fs: 12, fill: MUTED });
+  });
+  t(80, 870, "Strict 5-fold unseen-app OOF.  McNemar +234 / −32, p = 4.2e-39.  Third-party scores: GUI-Agent/grounding-leaderboard (b0f829d), H Company Holo3.1 blog.", { fs: 12, fill: "#9AA2B1" });
+}
+
+({ a: renderA, b: renderB, c: renderC, d: renderD })[v]();
+</script>
+</body>
+</html>
