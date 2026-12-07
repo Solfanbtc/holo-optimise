@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plate 1 - benchmark-site styles</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; }
+  .frame { width: 1600px; height: 900px; position: relative; overflow: hidden; background: #fff; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<div class="frame"><svg id="s" width="1600" height="900" viewBox="0 0 1600 900"></svg></div>
+<script>
+// ScreenSpot-Pro, n = 1,581.
+// avg: handoff section 3.2. text / icon: analysis/leaderboard_screenspot_pro_snapshot.json
+// (GUI-Agent/grounding-leaderboard @ b0f829d); ours and base from handoff section 3.3. null = not published.
+const N = 1581;
+const DATA = [
+  { name: "Claude Computer Use", l1: "Claude", l2: "Computer Use", lab: "Anthropic", mono: "A", size: "n/a", acc: 17.10, text: 23.38, icon: 7.14 },
+  { name: "GPT-5 minimal", l1: "GPT-5", l2: "minimal", lab: "OpenAI", mono: "O", size: "n/a", acc: 18.53, text: 26.41, icon: 5.79 },
+  { name: "UI-TARS-72B", l1: "UI-TARS", l2: "72B", lab: "ByteDance", mono: "B", size: "72B", acc: 38.14, text: 50.87, icon: 17.55 },
+  { name: "Holo-3.1-0.8B (base, same harness)", l1: "Holo3.1-0.8B", l2: "base", lab: "H Company", mono: "H", size: "0.8B", acc: 50.79, text: 65.30, icon: 27.32 },
+  { name: "Qwen2.5-VL-72B", l1: "Qwen2.5-VL", l2: "72B", lab: "Alibaba", mono: "Q", size: "72B", acc: 53.32, text: 69.40, icon: 27.32 },
+  { name: "Holo3.1-0.8B (H Company reported)", l1: "Holo3.1-0.8B", l2: "reported", lab: "H Company", mono: "H", size: "0.8B", acc: 54.30, text: null, icon: null },
+  { name: "GUI-Owl-1.5-2B", l1: "GUI-Owl-1.5", l2: "2B", lab: "Alibaba", mono: "Q", size: "2B", acc: 57.80, text: null, icon: null },
+  { name: "Holo2-8B", l1: "Holo2", l2: "8B", lab: "H Company", mono: "H", size: "8B", acc: 58.89, text: 71.65, icon: 38.25 },
+  { name: "Seed-1.5-VL", l1: "Seed-1.5-VL", l2: "", lab: "ByteDance", mono: "B", size: "20B", acc: 60.91, text: 78.20, icon: 32.95 },
+  { name: "UI-TARS-1.5", l1: "UI-TARS-1.5", l2: "7B", lab: "ByteDance", mono: "B", size: "7B", acc: 61.61, text: 76.25, icon: 37.91 },
+  { name: "UI-Venus-72B", l1: "UI-Venus", l2: "72B", lab: "Ant Group", mono: "AG", size: "72B", acc: 61.86, text: 77.38, icon: 36.75 },
+  { name: "KV-Ground-Qwen3VL-4B", l1: "KV-Ground", l2: "4B", lab: "KV-Ground", mono: "KV", size: "4B", acc: 63.19, text: 78.30, icon: 38.74 },
+  { name: "Holo1.5-72B", l1: "Holo1.5", l2: "72B", lab: "H Company", mono: "H", size: "72B", acc: 63.25, text: 76.36, icon: 42.05 },
+  { name: "HuzzleWorld-1B (Zoom In)", l1: "HuzzleWorld", l2: "1B zoom", lab: "Huzzle", mono: "Hz", size: "1B", acc: 63.50, text: 74.62, icon: 45.53 },
+  { name: "Holo-3.1-0.8B + harness (ours)", l1: "Holo3.1-0.8B", l2: "+ our harness", lab: "Ours", mono: "", size: "0.8B", acc: 63.57, text: 77.18, icon: 41.56, ours: true, ci: [61.16, 65.90] },
+  { name: "GTA1-32B", l1: "GTA1", l2: "32B", lab: "Alibaba", mono: "Q", size: "32B", acc: 63.63, text: 78.92, icon: 38.91 },
+  { name: "Holo3.1-4B (H Company reported)", l1: "Holo3.1-4B", l2: "reported", lab: "H Company", mono: "H", size: "4B", acc: 66.50, text: null, icon: null },
+];
+const DESC = [...DATA].sort((a, b) => b.acc - a.acc);
+
+// Wilson 95% interval from a reported accuracy on n = 1,581 (ours uses the published bootstrap CI).
+function ci(d) {
+  if (d.ci) return d.ci;
+  const p = d.acc / 100, z = 1.96, n = N;
+  const c = (p + z * z / (2 * n)) / (1 + z * z / n);
+  const w = (z / (1 + z * z / n)) * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+  return [(c - w) * 100, (c + w) * 100];
+}
+
+// Sober lab tints (no purple). Ours gets the only saturated warm colour.
+const LAB = { "Anthropic": "#C8785A", "OpenAI": "#2B2B2B", "ByteDance": "#3D6FD9", "H Company": "#5E6B7A",
+  "Alibaba": "#E8873A", "Ant Group": "#3AA0D8", "KV-Ground": "#2E9E6B", "Huzzle": "#C9A227", "Ours": "#E5372B" };
+const OURS = "#E5372B";
+
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("s");
+let FONT = "Inter, sans-serif", INK = "#111827";
+function el(tag, a, p = svg, txt) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt !== undefined) e.textContent = txt; p.appendChild(e); return e; }
+function t(x, y, s, o = {}) {
+  return el("text", { x, y, "font-family": o.ff || FONT, "font-size": o.fs || 14, fill: o.fill || INK, "font-weight": o.fw || 400,
+    "text-anchor": o.anchor || "start", "letter-spacing": o.ls || 0, ...(o.tr ? { transform: o.tr } : {}) }, svg, s);
+}
+function chip(cx, cy, d, r = 10, solid = false) {
+  if (d.ours) { el("circle", { cx, cy, r, fill: OURS }); el("circle", { cx, cy, r: r * 0.36, fill: "#fff" }); return; }
+  if (solid) { el("circle", { cx, cy, r, fill: LAB[d.lab] }); t(cx, cy + 3.5, d.mono, { fs: d.mono.length > 1 ? 8 : 10, fw: 700, fill: "#fff", anchor: "middle" }); return; }
+  el("circle", { cx, cy, r, fill: "#fff", stroke: "#CDD2DA" });
+  t(cx, cy + 3.5, d.mono, { fs: d.mono.length > 1 ? 8 : 10, fw: 600, fill: "#5B6472", anchor: "middle" });
+}
+const FOOT = "Third-party scores: GUI-Agent/grounding-leaderboard @ b0f829d and H Company Holo3.1 blog, each with its authors' harness. Ours: strict 5-fold unseen-app OOF.";
+
+// =====================================================================
+// E. Index card, after Artificial Analysis: framed card, bars sorted high to low,
+//    value inside the bar, lab colour per bar, lab mark under each bar.
+// =====================================================================
+function renderE() {
+  el("rect", { x: 40.5, y: 40.5, width: 1519, height: 819, rx: 14, fill: "#fff", stroke: "#E3E6EB" });
+  el("rect", { x: 80, y: 82, width: 16, height: 16, fill: INK });
+  t(108, 97, "ScreenSpot-Pro", { fs: 26, fw: 600, ls: -0.4 });
+  t(80, 132, "GUI grounding accuracy on 1,581 professional 4K screenshots (23 apps, 3 OS). Higher is better.", { fs: 15, fill: "#4B5563" });
+  t(1520, 97, "holo-optimise", { fs: 15, fw: 600, fill: "#9CA3AF", anchor: "end" });
+  // legend
+  const legend = [["Ours", "This work"], ["H Company", "H Company"], ["ByteDance", "ByteDance"], ["Alibaba", "Alibaba / Qwen"], ["Ant Group", "Ant Group"], ["KV-Ground", "KV-Ground"], ["Huzzle", "Huzzle"], ["Anthropic", "Anthropic"], ["OpenAI", "OpenAI"]];
+  let lx = 80;
+  legend.forEach(([k, lab]) => { el("rect", { x: lx, y: 160, width: 10, height: 10, rx: 2, fill: LAB[k] }); t(lx + 16, 169.5, lab, { fs: 12, fill: "#4B5563" }); lx += 26 + lab.length * 7; });
+
+  const base = 690, top = 230, max = 70, h = (a) => (a / max) * (base - top);
+  const x0 = 80, x1 = 1520, slot = (x1 - x0) / DESC.length, bw = 56;
+  el("line", { x1: x0, x2: x1, y1: base + 0.5, y2: base + 0.5, stroke: "#D1D5DB" });
+  DESC.forEach((d, i) => {
+    const x = x0 + slot * (i + 0.5), bh = h(d.acc), col = LAB[d.lab];
+    el("rect", { x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: col, rx: 2 });
+    t(x, base - bh + 22, d.acc.toFixed(2), { fs: 13.5, fw: 700, fill: "#fff", anchor: "middle" });
+    chip(x, base + 24, d, 10);
+    t(x, base + 56, d.l1, { fs: 11.5, fw: d.ours ? 700 : 500, fill: d.ours ? OURS : INK, anchor: "middle" });
+    t(x, base + 72, d.l2, { fs: 11, fill: "#6B7280", anchor: "middle" });
+    t(x, base + 92, d.size, { fs: 11, fw: 600, fill: d.size === "0.8B" || d.size === "1B" ? OURS : "#9CA3AF", anchor: "middle" });
+  });
+  t(80, 830, FOOT, { fs: 11.5, fill: "#9CA3AF" });
+}
+
+// =====================================================================
+// F. Ranked list, after Scale Labs SEAL: rank badges, mono names, score ± CI, thin bars with whiskers.
+// =====================================================================
+function renderF() {
+  FONT = "Inter, sans-serif";
+  const MONO = "DM Mono, monospace";
+  t(80, 78, "[LEADERBOARD]", { ff: MONO, fs: 13, fill: "#6B7280", ls: 0.5 });
+  t(80, 124, "ScreenSpot-Pro", { fs: 40, fw: 300, ls: -1.2 });
+  t(80, 156, "1,581 professional 4K screenshots. Score = click inside target box. Whiskers: 95% CI.", { fs: 14, fill: "#4B5563" });
+  t(1520, 124, "17 systems", { ff: MONO, fs: 13, fill: "#6B7280", anchor: "end" });
+
+  const r0 = 196, rh = 37, nameX = 130, barX = 560, barW = 760, lo = 0, hi = 75;
+  const sx = (a) => barX + ((a - lo) / (hi - lo)) * barW;
+  DESC.forEach((d, i) => {
+    const y = r0 + i * rh, cy = y + rh / 2, [a, b] = ci(d);
+    if (d.ours) el("rect", { x: 60, y: y + 2, width: 1480, height: rh - 4, rx: 6, fill: "#FDF1EF" });
+    const top3 = i < 3;
+    el("circle", { cx: 96, cy, r: 11, fill: d.ours ? OURS : top3 ? INK : "#fff", stroke: d.ours || top3 ? "none" : "#D1D5DB" });
+    t(96, cy + 4, String(i + 1), { ff: MONO, fs: 11, fill: d.ours || top3 ? "#fff" : "#4B5563", anchor: "middle" });
+    chip(nameX + 10, cy, d, 9);
+    t(nameX + 28, cy + 4.5, d.name, { ff: MONO, fs: 13, fill: d.ours ? OURS : INK, fw: d.ours ? 500 : 400 });
+    t(nameX + 340, cy + 4.5, d.size, { ff: MONO, fs: 12, fill: "#9CA3AF" });
+    el("rect", { x: barX, y: cy - 7, width: barW, height: 14, rx: 3, fill: "#F1F3F6" });
+    el("rect", { x: barX, y: cy - 7, width: sx(d.acc) - barX, height: 14, rx: 3, fill: d.ours ? OURS : "#8FB3E8" });
+    el("line", { x1: sx(a), x2: sx(b), y1: cy, y2: cy, stroke: INK, "stroke-width": 1.2 });
+    el("line", { x1: sx(a), x2: sx(a), y1: cy - 5, y2: cy + 5, stroke: INK, "stroke-width": 1.2 });
+    el("line", { x1: sx(b), x2: sx(b), y1: cy - 5, y2: cy + 5, stroke: INK, "stroke-width": 1.2 });
+    t(1440, cy + 5, d.acc.toFixed(2), { ff: MONO, fs: 14, fw: 500, fill: d.ours ? OURS : INK, anchor: "end" });
+    t(1450, cy + 5, "±" + ((b - a) / 2).toFixed(2), { ff: MONO, fs: 11, fill: "#9CA3AF" });
+  });
+  t(80, 860, "CI: ours from 5-fold bootstrap; third parties Wilson interval on n = 1,581. " + FOOT.replace("Ours: strict 5-fold unseen-app OOF.", ""), { fs: 11, fill: "#9CA3AF" });
+}
+
+// =====================================================================
+// G. Award tiles + bars, after the Arena leaderboard, on white.
+// =====================================================================
+function renderG() {
+  const SERIF = "Instrument Serif, serif", TEAL = "#5FA8A0";
+  t(80, 74, "SCREENSPOT-PRO  ·  GUI GROUNDING  ·  n = 1,581", { fs: 12, fill: "#6B7280", ls: 1.2, fw: 500 });
+  t(80, 128, "Which model clicks the right pixel on a pro 4K screen?", { ff: SERIF, fs: 50 });
+  // award tiles
+  const tiles = [
+    ["BEST ≤ 1B", "Holo3.1-0.8B + our harness", "63.57%", "+12.78 pts over the same base model", OURS],
+    ["BEST 72B", "Holo1.5-72B", "63.25%", "90x more parameters", INK],
+    ["NEXT TARGET", "Holo3.1-4B (reported)", "66.50%", "2.93 pts away, 5x larger", INK],
+  ];
+  tiles.forEach((T, k) => {
+    const x = 80 + k * 486;
+    if (k) el("line", { x1: x - 24, x2: x - 24, y1: 160, y2: 250, stroke: "#E5E7EB" });
+    t(x, 176, T[0], { fs: 11.5, fw: 600, fill: "#6B7280", ls: 1 });
+    t(x, 216, T[2], { ff: SERIF, fs: 38, fill: T[4] });
+    t(x + 130, 214, T[1], { fs: 15, fw: 600, fill: T[4] });
+    t(x, 244, T[3], { fs: 13, fill: "#6B7280" });
+  });
+  const base = 700, top = 300, max = 70, h = (a) => (a / max) * (base - top);
+  const x0 = 120, x1 = 1520, slot = (x1 - x0) / DESC.length, bw = 50;
+  [0, 20, 40, 60].forEach((g) => {
+    el("line", { x1: x0, x2: x1, y1: base - h(g) + 0.5, y2: base - h(g) + 0.5, stroke: g ? "#F0F1F3" : "#D1D5DB" });
+    t(x0 - 14, base - h(g) + 4, g + "%", { fs: 12, fill: "#9CA3AF", anchor: "end" });
+  });
+  DESC.forEach((d, i) => {
+    const x = x0 + slot * (i + 0.5), bh = h(d.acc), [a, b] = ci(d);
+    el("rect", { x: x - bw / 2, y: base - bh, width: bw, height: bh, fill: d.ours ? OURS : TEAL, opacity: d.ours ? 1 : 0.85 });
+    el("line", { x1: x, x2: x, y1: base - h(b), y2: base - h(a), stroke: INK, "stroke-width": 1.2 });
+    el("line", { x1: x - 5, x2: x + 5, y1: base - h(b), y2: base - h(b), stroke: INK, "stroke-width": 1.2 });
+    el("line", { x1: x - 5, x2: x + 5, y1: base - h(a), y2: base - h(a), stroke: INK, "stroke-width": 1.2 });
+    t(x, base - h(b) - 8, d.acc.toFixed(2), { fs: 12.5, fw: 600, fill: d.ours ? OURS : INK, anchor: "middle" });
+    chip(x, base + 24, d, 10);
+    t(x, base + 56, d.l1, { fs: 11.5, fw: d.ours ? 700 : 500, fill: d.ours ? OURS : INK, anchor: "middle" });
+    t(x, base + 72, d.l2, { fs: 11, fill: "#6B7280", anchor: "middle" });
+    t(x, base + 92, d.size, { fs: 11, fw: 600, fill: d.size === "0.8B" || d.size === "1B" ? OURS : "#9CA3AF", anchor: "middle" });
+  });
+  t(80, 868, "Whiskers: 95% CI. " + FOOT, { fs: 11.5, fill: "#9CA3AF" });
+}
+
+// =====================================================================
+// H. Paper table, after the official ScreenSpot-Pro leaderboard / "Table 1".
+// =====================================================================
+function renderH() {
+  const MONO = "DM Mono, monospace";
+  t(80, 82, "Table 1.", { fs: 15, fw: 700 });
+  t(150, 82, "ScreenSpot-Pro results (n = 1,581). Best in each column in bold, best ≤ 1B underlined.", { fs: 15, fill: "#374151" });
+  const cols = [
+    { k: "rank", x: 80, w: 40, label: "#", a: "start" },
+    { k: "name", x: 120, label: "Model", a: "start" },
+    { k: "lab", x: 520, label: "Organization", a: "start" },
+    { k: "size", x: 760, label: "Params", a: "end" },
+    { k: "text", x: 900, label: "Text", a: "end" },
+    { k: "icon", x: 1020, label: "Icon", a: "end" },
+    { k: "acc", x: 1150, label: "Avg", a: "end" },
+  ];
+  const yH = 130, r0 = 152, rh = 38;
+  el("line", { x1: 80, x2: 1520, y1: yH - 26, y2: yH - 26, stroke: INK, "stroke-width": 1.5 });
+  cols.forEach((c) => t(c.x, yH, c.label, { fs: 13, fw: 600, fill: "#374151", anchor: c.a }));
+  t(1180, yH, "Avg accuracy", { fs: 13, fw: 600, fill: "#374151" });
+  el("line", { x1: 80, x2: 1520, y1: yH + 12, y2: yH + 12, stroke: INK, "stroke-width": 0.8 });
+  const best = { text: Math.max(...DATA.map((d) => d.text || 0)), icon: Math.max(...DATA.map((d) => d.icon || 0)), acc: Math.max(...DATA.map((d) => d.acc)) };
+  const small = DATA.filter((d) => d.size === "0.8B" || d.size === "1B");
+  const bestSmall = { text: Math.max(...small.map((d) => d.text || 0)), icon: Math.max(...small.map((d) => d.icon || 0)), acc: Math.max(...small.map((d) => d.acc)) };
+  DESC.forEach((d, i) => {
+    const y = r0 + i * rh + 24;
+    if (d.ours) el("rect", { x: 80, y: y - 25, width: 1440, height: rh, fill: "#FDF1EF" });
+    t(80, y, String(i + 1), { ff: MONO, fs: 13, fill: "#9CA3AF" });
+    chip(130, y - 5, d, 9);
+    t(148, y, d.name, { fs: 14, fw: d.ours ? 700 : 400, fill: d.ours ? OURS : INK });
+    t(520, y, d.lab === "Ours" ? "This work" : d.lab, { fs: 14, fill: "#4B5563" });
+    t(760, y, d.size, { ff: MONO, fs: 13, fill: "#4B5563", anchor: "end" });
+    ["text", "icon", "acc"].forEach((k) => {
+      const v = d[k], x = cols.find((c) => c.k === k).x;
+      const txt = v == null ? "–" : v.toFixed(2);
+      const bold = v != null && v === best[k];
+      const isSmallBest = v != null && v === bestSmall[k] && (d.size === "0.8B" || d.size === "1B");
+      t(x, y, txt, { ff: MONO, fs: 14, fw: bold || d.ours ? 600 : 400, fill: v == null ? "#C0C5CD" : d.ours ? OURS : INK, anchor: "end" });
+      if (isSmallBest) el("line", { x1: x - 44, x2: x, y1: y + 4, y2: y + 4, stroke: d.ours ? OURS : INK, "stroke-width": 1 });
+    });
+    el("rect", { x: 1180, y: y - 12, width: 320, height: 10, fill: "#F1F3F6" });
+    el("rect", { x: 1180, y: y - 12, width: (d.acc / 70) * 320, height: 10, fill: d.ours ? OURS : "#AAB3C0" });
+    if (i < DESC.length - 1) el("line", { x1: 80, x2: 1520, y1: y + 13.5, y2: y + 13.5, stroke: "#EEF0F3" });
+  });
+  const yEnd = r0 + DESC.length * rh + 2;
+  el("line", { x1: 80, x2: 1520, y1: yEnd, y2: yEnd, stroke: INK, "stroke-width": 1.5 });
+  t(80, yEnd + 26, "– : split not published.  " + FOOT, { fs: 11.5, fill: "#9CA3AF" });
+}
+
+const v = new URLSearchParams(location.search).get("v") || "e";
+({ e: renderE, f: renderF, g: renderG, h: renderH })[v]();
+</script>
+</body>
+</html>
